@@ -110,6 +110,44 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     return isMuted;
   });
 
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'default';
+  });
+
+  const requestSellerNotifPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        crmAlarm.unlock();
+        crmAlarm.playTestBeep();
+        crmAlarm.requestScreenWakeLock().catch(() => {});
+        sendPwaPushNotification(`🔔 Alertas Ativados • ${company?.name || 'CRM'}`, {
+          body: 'Seu celular vai vibrar e tocar insistentemente quando chegar novo cliente.',
+          tag: 'atendepro-seller-notif-ready',
+          companyLogo: company?.logoUrl || undefined
+        });
+      }
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    if (!soundMuted) {
+      crmAlarm.requestScreenWakeLock().catch(() => {});
+    } else {
+      crmAlarm.releaseScreenWakeLock().catch(() => {});
+    }
+    return () => {
+      crmAlarm.releaseScreenWakeLock().catch(() => {});
+    };
+  }, [soundMuted]);
+
+  const replyReminderTimersRef = useRef<Map<string, number>>(new Map());
+
   const toggleSound = () => {
     const nextMuted = !soundMuted;
     setSoundMuted(nextMuted);
@@ -117,7 +155,12 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     localStorage.setItem('atendepro_sound_muted', String(nextMuted));
     
     if (!nextMuted) {
+      crmAlarm.unlock();
       crmAlarm.playTestBeep();
+      crmAlarm.requestScreenWakeLock().catch(() => {});
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().then((perm) => setNotifPermission(perm)).catch(() => {});
+      }
       const hasUnassignedNew = chatsRef.current.some(c => c.status === ChatStatus.NEW);
       const hasUnreadClientMsg = chatsRef.current.some(c => 
         c.status === ChatStatus.ACTIVE && 
@@ -134,6 +177,7 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
       }
     } else {
       crmAlarm.stop();
+      crmAlarm.releaseScreenWakeLock().catch(() => {});
       setAlarmIsSounding(false);
     }
   };
@@ -251,6 +295,33 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
           renotify: true,
           companyLogo: company?.logoUrl || undefined
         });
+
+        // 10-second mobile follow-up reminder if reply is still unread by this seller
+        const prevTimer = replyReminderTimersRef.current.get(replyTarget.id);
+        if (prevTimer) window.clearTimeout(prevTimer);
+        const timerId = window.setTimeout(() => {
+          replyReminderTimersRef.current.delete(replyTarget.id);
+          const stillUnread = chatsRef.current.some(
+            (c) =>
+              c.id === replyTarget.id &&
+              c.status === ChatStatus.ACTIVE &&
+              c.sellerId === sellerUser.id &&
+              c.unreadBySeller &&
+              c.lastMessageSender === 'client'
+          );
+          if (stillUnread) {
+            if (!crmAlarm.getMuted()) {
+              crmAlarm.playClientReplySound();
+            }
+            sendPwaPushNotification(`💬 Lembrete: ${replyTarget.clientName} aguarda resposta`, {
+              body: replyTarget.lastMessage || 'Mensagem ainda não visualizada no atendimento.',
+              tag: `atendepro-reply-reminder-${replyTarget.id}`,
+              renotify: true,
+              companyLogo: company?.logoUrl || undefined
+            });
+          }
+        }, 10000);
+        replyReminderTimersRef.current.set(replyTarget.id, timerId);
       }
 
       hasLoadedChatsOnceRef.current = true;
@@ -261,8 +332,33 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     return () => {
       unsub();
       crmAlarm.stop();
+      replyReminderTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+      replyReminderTimersRef.current.clear();
     };
   }, [companyId, sellerUser.id]);
+
+  // Insistent mobile notification & alarm loop while any NEW client is waiting in queue
+  useEffect(() => {
+    const waitingChats = chats.filter((c) => c.status === ChatStatus.NEW);
+    if (waitingChats.length === 0 || soundMuted) return;
+
+    const interval = window.setInterval(() => {
+      if (crmAlarm.getMuted()) return;
+      crmAlarm.start();
+      const firstWaiting = waitingChats[0];
+      const storeName = company?.name || 'Sua Loja';
+      sendPwaPushNotification(`📞 CHAMANDO: ${firstWaiting?.clientName || 'Novo Cliente'}`, {
+        body: `${waitingChats.length > 1 ? `${waitingChats.length} clientes aguardando` : `${firstWaiting?.clientName || 'Cliente'} aguarda atendimento`} em ${storeName}! Toque para atender agora.`,
+        tag: 'atendepro-seller-alert',
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [500, 200, 500, 200, 800],
+        companyLogo: company?.logoUrl || undefined
+      });
+    }, 7000);
+
+    return () => window.clearInterval(interval);
+  }, [chats, soundMuted, company?.name, company?.logoUrl]);
 
   // Automatically fetch remote avatar from Firestore on boot to guarantee persistence
   useEffect(() => {
@@ -1240,6 +1336,19 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
               <Volume2 className="w-4 h-4 text-amber-400 rotate-12 shrink-0 animate-ping" />
               <span className="font-bold">Cliente Chamando! Atenda o suporte.</span>
             </div>
+          )}
+
+          {/* Optional Mobile Notification Permission Button (Only when not granted yet) */}
+          {typeof window !== 'undefined' && 'Notification' in window && notifPermission !== 'granted' && (
+            <button
+              type="button"
+              onClick={requestSellerNotifPermission}
+              className="text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              title="Ativar notificações insistentes na barra do celular"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>Alertas no Celular</span>
+            </button>
           )}
 
           {/* Customer Support direct sharing link copier */}

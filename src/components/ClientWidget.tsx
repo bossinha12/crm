@@ -80,7 +80,23 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
   const seenMessageIdsRef = useRef<Set<string> | null>(null);
   const prevUnlockedIdsRef = useRef<Set<string>>(new Set());
   const alertTimeoutRef = useRef<number | null>(null);
+  const followUpAlertTimerRef = useRef<number | null>(null);
+  const incomingAlertRef = useRef<{
+    id: string;
+    type: 'audio' | 'video' | 'unlock' | 'message';
+    title: string;
+    subtitle: string;
+    senderName: string;
+  } | null>(null);
   const originalTitleRef = useRef(typeof document !== 'undefined' ? document.title : '');
+
+  useEffect(() => {
+    incomingAlertRef.current = incomingAlert;
+    if (!incomingAlert && followUpAlertTimerRef.current) {
+      window.clearTimeout(followUpAlertTimerRef.current);
+      followUpAlertTimerRef.current = null;
+    }
+  }, [incomingAlert]);
 
   const scrollToLatestMessage = () => {
     if (clientMessagesContainerRef.current) {
@@ -104,7 +120,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     }
     alertTimeoutRef.current = window.setTimeout(() => {
       setIncomingAlert(null);
-    }, 12000);
+    }, 18000);
   };
 
   // Reset tab title upon user focus
@@ -113,6 +129,10 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       if (originalTitleRef.current && typeof document !== 'undefined') {
         document.title = originalTitleRef.current;
       }
+      if (followUpAlertTimerRef.current) {
+        window.clearTimeout(followUpAlertTimerRef.current);
+        followUpAlertTimerRef.current = null;
+      }
     };
     window.addEventListener('focus', handleFocus);
     return () => {
@@ -120,11 +140,15 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       if (alertTimeoutRef.current) {
         window.clearTimeout(alertTimeoutRef.current);
       }
+      if (followUpAlertTimerRef.current) {
+        window.clearTimeout(followUpAlertTimerRef.current);
+      }
     };
   }, []);
 
   // Request browser/PWA notification permission
   const handleRequestNotificationPermission = async () => {
+    crmAlarm.unlock();
     if (typeof window === 'undefined' || !('Notification' in window)) {
       alert('Seu navegador não oferece suporte a notificações na barra do sistema. Mantenha esta aba aberta para receber alertas sonoros na tela.');
       return;
@@ -372,13 +396,17 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
               ? '📷 Enviou uma imagem no chat.'
               : targetMediaMsg.text || 'Respondeu o seu atendimento.';
 
-          // 1. Som de notificação
-          crmAlarm.playMessageNotification();
+          // 1. Som de notificação (3 toques chamativos para áudio/vídeo/liberação, toque simples para texto)
+          if (alertType === 'audio' || alertType === 'video' || alertType === 'unlock') {
+            crmAlarm.playUrgentClientAlert();
+          } else {
+            crmAlarm.playMessageNotification();
+          }
 
           // 2. Vibração forte no celular (se suportado)
           if (typeof navigator !== 'undefined' && navigator.vibrate) {
             try {
-              navigator.vibrate([300, 150, 300, 150, 300]);
+              navigator.vibrate([350, 120, 350, 120, 500]);
             } catch (e) {}
           }
 
@@ -397,8 +425,35 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
             companyLogo: effectiveCompanyLogo || undefined,
             url: window.location.href,
             tag: `atendepro-client-${targetMediaMsg.id || Date.now()}`,
-            vibrate: [300, 150, 300, 150, 300],
+            renotify: true,
+            requireInteraction: true,
+            vibrate: [350, 120, 350, 120, 500],
           });
+
+          // 4b. Lembrete único de reforço após 12s no celular caso o cliente ainda não tenha interagido/visualizado
+          if (followUpAlertTimerRef.current) {
+            window.clearTimeout(followUpAlertTimerRef.current);
+          }
+          followUpAlertTimerRef.current = window.setTimeout(() => {
+            followUpAlertTimerRef.current = null;
+            if (incomingAlertRef.current?.id === targetMediaMsg.id || (typeof document !== 'undefined' && document.hidden)) {
+              crmAlarm.playMessageNotification();
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                try {
+                  navigator.vibrate([400, 150, 400]);
+                } catch (e) {}
+              }
+              sendPwaPushNotification(`🔔 Lembrete: ${alertTitle}`, {
+                body: alertSubtitle,
+                companyLogo: effectiveCompanyLogo || undefined,
+                url: window.location.href,
+                tag: `atendepro-client-reminder-${targetMediaMsg.id || Date.now()}`,
+                renotify: true,
+                requireInteraction: true,
+                vibrate: [400, 150, 400],
+              });
+            }
+          }, 12000);
 
           // 5. Atualiza o título da aba caso esteja em segundo plano
           if (typeof document !== 'undefined' && document.hidden) {
@@ -446,6 +501,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
 
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault();
+    crmAlarm.unlock();
     const cleanPhoneDigits = (clientPhone || '').replace(/\D/g, '');
 
     if (!clientName.trim()) {

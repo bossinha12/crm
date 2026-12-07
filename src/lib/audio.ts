@@ -5,9 +5,120 @@ class CRMAlarm {
   private isPlaying = false;
   private isMuted = false;
   private isUnlocked = false;
+  private htmlLoopAudio: HTMLAudioElement | null = null;
+  private htmlLoopUrl: string | null = null;
+  private htmlShortAudio: HTMLAudioElement | null = null;
+  private htmlShortUrl: string | null = null;
+  private wakeLockSentinel: any = null;
+  private keepAwakeDesired = false;
+
+  private isMobileDevice(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+  }
+
+  private createWavUrl(durationSec: number, renderSample: (t: number) => number): string | null {
+    if (typeof window === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return null;
+    try {
+      const sampleRate = 22050;
+      const numSamples = Math.floor(sampleRate * durationSec);
+      const dataSize = numSamples * 2;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset: number, str: string) => {
+        for (let i = 0; i < str.length; i++) {
+          view.setUint8(offset + i, str.charCodeAt(i));
+        }
+      };
+
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataSize, true);
+
+      for (let i = 0; i < numSamples; i++) {
+        const t = i / sampleRate;
+        const val = Math.max(-1, Math.min(1, renderSample(t)));
+        view.setInt16(44 + i * 2, val < 0 ? val * 0x8000 : val * 0x7fff, true);
+      }
+
+      const blob = new Blob([buffer], { type: 'audio/wav' });
+      return URL.createObjectURL(blob);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  private ensureHtmlLoopAudio(): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    if (this.htmlLoopAudio) return this.htmlLoopAudio;
+
+    if (!this.htmlLoopUrl) {
+      this.htmlLoopUrl = this.createWavUrl(1.85, (t) => {
+        let sample = 0;
+        const addTone = (start: number, dur: number, f1: number, f2: number, amp: number) => {
+          if (t >= start && t <= start + dur) {
+            const localT = t - start;
+            const env = Math.min(1, localT / 0.025) * Math.exp(-3.8 * (localT / dur));
+            sample += (Math.sin(2 * Math.PI * f1 * localT) + 0.45 * Math.sin(2 * Math.PI * f2 * localT)) * amp * env;
+          }
+        };
+        addTone(0.0, 0.34, 659.25, 987.77, 0.36);
+        addTone(0.16, 0.38, 830.61, 1318.51, 0.38);
+        addTone(0.32, 0.62, 987.77, 1661.22, 0.42);
+        return sample;
+      });
+    }
+
+    if (!this.htmlLoopUrl) return null;
+    const el = new Audio(this.htmlLoopUrl);
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 1.0;
+    this.htmlLoopAudio = el;
+    return el;
+  }
+
+  private ensureHtmlShortAudio(): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    if (this.htmlShortAudio) return this.htmlShortAudio;
+
+    if (!this.htmlShortUrl) {
+      this.htmlShortUrl = this.createWavUrl(0.65, (t) => {
+        let sample = 0;
+        if (t <= 0.28) {
+          const env = Math.min(1, t / 0.02) * Math.exp(-5 * (t / 0.28));
+          sample += Math.sin(2 * Math.PI * 698.46 * t) * 0.42 * env;
+        }
+        if (t >= 0.12 && t <= 0.58) {
+          const lt = t - 0.12;
+          const env = Math.min(1, lt / 0.02) * Math.exp(-4.5 * (lt / 0.46));
+          sample += Math.sin(2 * Math.PI * 987.77 * lt) * 0.48 * env;
+        }
+        return sample;
+      });
+    }
+
+    if (!this.htmlShortUrl) return null;
+    const el = new Audio(this.htmlShortUrl);
+    el.preload = 'auto';
+    el.volume = 1.0;
+    this.htmlShortAudio = el;
+    return el;
+  }
 
   constructor() {
-    // Automatically unlock AudioContext on the user's first touch / click / key interaction
+    // Automatically unlock AudioContext & HTML5 audio on the user's first touch / click / key interaction
     if (typeof window !== 'undefined') {
       const unlockAudio = () => {
         this.ensureContext();
@@ -18,11 +129,34 @@ class CRMAlarm {
         } else {
           this.isUnlocked = true;
         }
+
+        const shortEl = this.ensureHtmlShortAudio();
+        if (shortEl && !this.isUnlocked) {
+          try {
+            shortEl.muted = true;
+            shortEl.play().then(() => {
+              shortEl.pause();
+              shortEl.currentTime = 0;
+              shortEl.muted = false;
+            }).catch(() => {
+              shortEl.muted = false;
+            });
+          } catch (e) {}
+        }
       };
 
       window.addEventListener('click', unlockAudio, { passive: true, once: false });
       window.addEventListener('touchstart', unlockAudio, { passive: true, once: false });
       window.addEventListener('keydown', unlockAudio, { passive: true, once: false });
+
+      // Reacquire WakeLock when returning to page in duty mode
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && this.keepAwakeDesired) {
+            this.requestScreenWakeLock().catch(() => {});
+          }
+        });
+      }
     }
   }
 
@@ -233,10 +367,41 @@ class CRMAlarm {
         }
       };
 
-      // Play immediately and loop every 1.9 seconds
-      triggerRingPulse();
+      // On mobile devices, prefer native HTML5 <audio loop> ringtone + MediaSession so sound keeps playing reliably
+      if (this.isMobileDevice()) {
+        const loopEl = this.ensureHtmlLoopAudio();
+        if (loopEl) {
+          loopEl.currentTime = 0;
+          loopEl.play().catch(() => {
+            // Fallback to Web Audio API loop if HTML5 play was blocked
+            triggerRingPulse();
+          });
+          try {
+            if ('mediaSession' in navigator) {
+              navigator.mediaSession.metadata = new MediaMetadata({
+                title: '🔔 Novo Cliente Chamando',
+                artist: 'Atendimento Ao Vivo',
+                album: 'Alerta de Plantão',
+              });
+              navigator.mediaSession.playbackState = 'playing';
+            }
+          } catch (e) {}
+        } else {
+          triggerRingPulse();
+        }
+      } else {
+        // Desktop: crisp Web Audio API ringtone + HTML5 fallback if AudioContext is suspended
+        triggerRingPulse();
+      }
+
       if (this.intervalId) clearInterval(this.intervalId);
-      this.intervalId = setInterval(triggerRingPulse, 1900);
+      this.intervalId = setInterval(() => {
+        if (!this.isMobileDevice()) {
+          triggerRingPulse();
+        } else if (this.htmlLoopAudio && this.htmlLoopAudio.paused) {
+          this.htmlLoopAudio.play().catch(() => triggerRingPulse());
+        }
+      }, 1900);
     } catch (err) {
       console.error("Could not trigger call sound synthesis:", err);
     }
@@ -263,7 +428,54 @@ class CRMAlarm {
       if (ctx && ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
+      const loopEl = this.ensureHtmlLoopAudio();
+      if (loopEl && !this.isPlaying) {
+        loopEl.muted = true;
+        loopEl.play().then(() => {
+          loopEl.pause();
+          loopEl.currentTime = 0;
+          loopEl.muted = false;
+        }).catch(() => {
+          loopEl.muted = false;
+        });
+      }
+      const shortEl = this.ensureHtmlShortAudio();
+      if (shortEl) {
+        shortEl.muted = true;
+        shortEl.play().then(() => {
+          shortEl.pause();
+          shortEl.currentTime = 0;
+          shortEl.muted = false;
+        }).catch(() => {
+          shortEl.muted = false;
+        });
+      }
       this.isUnlocked = true;
+    } catch (e) {}
+  }
+
+  public async requestScreenWakeLock(): Promise<boolean> {
+    this.keepAwakeDesired = true;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return false;
+    try {
+      if (this.wakeLockSentinel && !this.wakeLockSentinel.released) return true;
+      this.wakeLockSentinel = await (navigator as any).wakeLock.request('screen');
+      this.wakeLockSentinel?.addEventListener?.('release', () => {
+        this.wakeLockSentinel = null;
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  public async releaseScreenWakeLock(): Promise<void> {
+    this.keepAwakeDesired = false;
+    try {
+      if (this.wakeLockSentinel) {
+        await this.wakeLockSentinel.release();
+        this.wakeLockSentinel = null;
+      }
     } catch (e) {}
   }
 
@@ -275,7 +487,7 @@ class CRMAlarm {
    * Instantly terminates all audio loops, vibrations, and stops the alarm.
    */
   public stop() {
-    if (!this.isPlaying && !this.intervalId && !this.vibrateIntervalId) return;
+    if (!this.isPlaying && !this.intervalId && !this.vibrateIntervalId && (!this.htmlLoopAudio || this.htmlLoopAudio.paused)) return;
     this.isPlaying = false;
 
     if (this.intervalId) {
@@ -286,6 +498,16 @@ class CRMAlarm {
     if (this.vibrateIntervalId) {
       clearInterval(this.vibrateIntervalId);
       this.vibrateIntervalId = null;
+    }
+
+    if (this.htmlLoopAudio) {
+      try {
+        this.htmlLoopAudio.pause();
+        this.htmlLoopAudio.currentTime = 0;
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = 'none';
+        }
+      } catch (e) {}
     }
 
     try {
@@ -337,6 +559,48 @@ class CRMAlarm {
     } catch (e) {
       console.warn("Message chime error:", e);
     }
+
+    if (this.isMobileDevice()) {
+      const shortEl = this.ensureHtmlShortAudio();
+      if (shortEl && (!this.audioCtx || this.audioCtx.state !== 'running')) {
+        try {
+          shortEl.currentTime = 0;
+          shortEl.play().catch(() => {});
+        } catch (e) {}
+      }
+    }
+  }
+
+  /**
+   * 3-pulse distinctive mobile-friendly alert when client receives audio, video, or download unlock.
+   */
+  public playUrgentClientAlert() {
+    if (this.isMuted) return;
+    this.playMessageNotification();
+
+    if (this.isMobileDevice()) {
+      const shortEl = this.ensureHtmlShortAudio();
+      if (shortEl) {
+        try {
+          shortEl.currentTime = 0;
+          shortEl.play().catch(() => {});
+        } catch (e) {}
+      }
+    }
+
+    setTimeout(() => {
+      if (!this.isMuted) this.playMessageNotification();
+    }, 650);
+
+    setTimeout(() => {
+      if (!this.isMuted) this.playMessageNotification();
+    }, 1300);
+
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate([350, 120, 350, 120, 500]);
+      }
+    } catch (e) {}
   }
 
   /**
@@ -376,9 +640,17 @@ class CRMAlarm {
         osc.stop(t + delay + duration + 0.02);
       });
 
+      if (this.isMobileDevice() && (!this.audioCtx || this.audioCtx.state !== 'running')) {
+        const shortEl = this.ensureHtmlShortAudio();
+        if (shortEl) {
+          shortEl.currentTime = 0;
+          shortEl.play().catch(() => {});
+        }
+      }
+
       try {
         if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate(90);
+          navigator.vibrate([120, 60, 120]);
         }
       } catch (e) {}
     } catch (e) {
