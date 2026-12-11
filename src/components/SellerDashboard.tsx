@@ -1713,10 +1713,13 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
                     const hasUnlocked = selectedChatMessages.some(m => m.downloadUnlocked);
                     const hasMedia = selectedChatMessages.some(m => m.audioUrl || m.videoUrl);
                     const studioLabel = company?.name || 'nossa equipe';
+                    const isStudio = isBossaStudioCompany(company, companyId);
                     const waText = hasUnlocked
                       ? `Olá ${currentChat.clientName}! Seu material em alta qualidade da ${studioLabel} já foi LIBERADO para download no nosso atendimento ao vivo. Acesse aqui: ${directChatUrl}`
                       : hasMedia
-                      ? `Olá ${currentChat.clientName}! Acabamos de enviar sua prévia no atendimento ao vivo da ${studioLabel}. Ouça e confira por aqui: ${directChatUrl}`
+                      ? isStudio
+                        ? `Olá ${currentChat.clientName}! Acabamos de enviar sua prévia no atendimento ao vivo da ${studioLabel}. Ouça e confira por aqui: ${directChatUrl}`
+                        : `Olá ${currentChat.clientName}! Acabamos de enviar uma mídia no atendimento ao vivo da ${studioLabel}. Confira por aqui: ${directChatUrl}`
                       : `Olá ${currentChat.clientName}! Estamos te aguardando no atendimento ao vivo da ${studioLabel}. Continue sua conversa aqui: ${directChatUrl}`;
                     const waHref = `https://wa.me/${waPhone}?text=${encodeURIComponent(waText)}`;
                     return (

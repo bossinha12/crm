@@ -30,6 +30,7 @@ interface ClientWidgetProps {
 export default function ClientWidget({ companyId, companyName, companyLogo, company, onGoBack }: ClientWidgetProps) {
   const effectiveCompanyName = (company?.name?.trim() || companyName || 'Atendimento Online').trim();
   const effectiveCompanyLogo = (companyLogo?.trim() || company?.logoUrl?.trim() || '').trim();
+  const isStudioCompany = useMemo(() => isBossaStudioCompany(company, companyId), [company, companyId]);
   const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
@@ -161,7 +162,9 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
         setTestNotifSent(true);
         crmAlarm.playMessageNotification();
         await sendPwaPushNotification(`${effectiveCompanyName} • Notificações Ativadas!`, {
-          body: 'Tudo pronto! Você receberá avisos sonoros e na tela do seu celular assim que enviarmos seu áudio ou resposta.',
+          body: isStudioCompany
+            ? 'Tudo pronto! Você receberá avisos sonoros e na tela do seu celular assim que enviarmos seu áudio ou resposta.'
+            : 'Tudo pronto! Você receberá avisos sonoros e na tela do seu celular assim que nossa equipe responder.',
           companyLogo: effectiveCompanyLogo || undefined,
           url: window.location.href,
           tag: 'atendepro-client-notif-test'
@@ -191,7 +194,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
   };
 
   // Form Fields for new chat request
-  const [chosenVoice, setChosenVoice] = useState<string>(() => getInitialLocutorFromUrl());
+  const [chosenVoice, setChosenVoice] = useState<string>(() => (isStudioCompany ? getInitialLocutorFromUrl() : ''));
   const [clientName, setClientName] = useState(() => localStorage.getItem('atendepro_client_name') || '');
   const [clientPhone, setClientPhone] = useState(() => localStorage.getItem('atendepro_client_phone') || '');
 
@@ -206,6 +209,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
   };
   const [initialMsg, setInitialMsg] = useState(() => {
+    if (!isStudioCompany) return '';
     const loc = getInitialLocutorFromUrl();
     if (loc) {
       return `Olá! Gostaria de fazer o pedido para gravação com a voz de: ${loc}.\n\nSegue o texto / briefing para a gravação:`;
@@ -215,6 +219,10 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
 
   // Watch for URL query parameter changes if user navigates dynamically
   useEffect(() => {
+    if (!isStudioCompany) {
+      if (chosenVoice) setChosenVoice('');
+      return;
+    }
     const loc = getInitialLocutorFromUrl();
     if (loc && !chosenVoice) {
       setChosenVoice(loc);
@@ -222,7 +230,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
         setInitialMsg(`Olá! Gostaria de fazer o pedido para gravação com a voz de: ${loc}.\n\nSegue o texto / briefing para a gravação:`);
       }
     }
-  }, []);
+  }, [isStudioCompany]);
 
   // Form Field for actively writing messages
   const [currentMessage, setCurrentMessage] = useState('');
@@ -386,8 +394,10 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
               ? 'Pagamento confirmado! Clique para baixar seu arquivo final agora.'
               : alertType === 'audio'
               ? targetMediaMsg.fileName
-                ? `Arquivo: ${targetMediaMsg.fileName} • Toque para ouvir a prévia.`
-                : 'Sua prévia de áudio chegou! Toque para ouvir no player abaixo.'
+                ? `Arquivo: ${targetMediaMsg.fileName} • ${isStudioCompany ? 'Toque para ouvir a prévia.' : 'Toque para ouvir o áudio.'}`
+                : isStudioCompany
+                ? 'Sua prévia de áudio chegou! Toque para ouvir no player abaixo.'
+                : 'Você recebeu um novo áudio! Toque para ouvir abaixo.'
               : alertType === 'video'
               ? targetMediaMsg.fileName
                 ? `Vídeo: ${targetMediaMsg.fileName} • Toque para assistir.`
@@ -517,8 +527,8 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     setLoading(true);
     const newChatId = 'chat_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now().toString().slice(-4);
 
-    const finalVoice = chosenVoice.trim();
-    const finalBriefing = initialMsg.trim();
+    const finalVoice = isStudioCompany ? chosenVoice.trim() : '';
+    const finalBriefing = isStudioCompany ? initialMsg.trim() : '';
 
     const generatedChat: Chat = {
       id: newChatId,
@@ -530,7 +540,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       unreadByClient: false,
       chosenVoice: finalVoice || undefined,
       locutor: finalVoice || undefined,
-      isStudioDelivery: Boolean(finalVoice || isBossaStudioCompany(company, companyId)),
+      isStudioDelivery: Boolean(finalVoice || isStudioCompany),
       lastMessage: finalVoice ? `🎙️ Voz: ${finalVoice} • ${finalBriefing || 'Pedido de gravação'}` : (finalBriefing || 'Iniciou o atendimento'),
       lastMessageAt: new Date().toISOString(),
       lastMessageSender: 'client',
@@ -540,7 +550,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
 
     const firstMsgText = finalVoice 
       ? `🎙️ **Pedido de Locução - Voz Escolhida: ${finalVoice}**\n\n${finalBriefing || 'Olá! Gostaria de fazer o pedido para gravação com este locutor.'}`
-      : (finalBriefing || 'Olá! Gostaria de iniciar um atendimento comercial.');
+      : (finalBriefing || 'Olá! Gostaria de iniciar um atendimento.');
 
     const generatedFirstMsg: Message = {
       id: 'msg_first_' + Math.random().toString(36).substring(2, 9),
@@ -551,7 +561,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       text: firstMsgText,
       chosenVoice: finalVoice || undefined,
       locutor: finalVoice || undefined,
-      isStudioDelivery: Boolean(finalVoice || isBossaStudioCompany(company, companyId)),
+      isStudioDelivery: Boolean(finalVoice || isStudioCompany),
       createdAt: new Date().toISOString()
     };
 
@@ -1060,8 +1070,8 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
               </div>
             </div>
           )}
-          {/* Locutor Selecionado no Site (Bossa Mídias) Banner */}
-          {chosenVoice && (
+          {/* Locutor Selecionado no Site (Bossa Mídias) Banner - exclusivo Produtora Bossa */}
+          {isStudioCompany && chosenVoice && (
             <div className="p-3.5 bg-gradient-to-r from-purple-50 via-indigo-50 to-purple-50 border border-purple-200 rounded-2xl text-purple-950 text-xs flex items-center justify-between gap-3 shadow-xs animate-fade-in">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-purple-200">
@@ -1081,34 +1091,36 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
             </div>
           )}
 
-          {/* Campo de Locutor / Voz Escolhida */}
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Mic className="w-3.5 h-3.5 text-purple-600" />
-                <span>Locutor / Voz Escolhida:</span>
-              </span>
-              {chosenVoice ? (
-                <span className="text-[10px] text-purple-700 font-semibold lowercase">
-                  (capturado do site)
+          {/* Campo de Locutor / Voz Escolhida - exclusivo Produtora Bossa */}
+          {isStudioCompany && (
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-purple-600" />
+                  <span>Locutor / Voz Escolhida:</span>
                 </span>
-              ) : (
-                <span className="text-slate-400 font-normal lowercase">(opcional)</span>
-              )}
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={chosenVoice}
-                onChange={(e) => setChosenVoice(e.target.value)}
-                placeholder="Ex: Anderson, Carlos, Mariana, etc."
-                className="w-full text-slate-800 text-base sm:text-sm py-2.5 px-3.5 pl-10 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600 transition-all font-medium placeholder:text-slate-400"
-              />
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-purple-500">
-                <Mic className="w-4 h-4" />
+                {chosenVoice ? (
+                  <span className="text-[10px] text-purple-700 font-semibold lowercase">
+                    (capturado do site)
+                  </span>
+                ) : (
+                  <span className="text-slate-400 font-normal lowercase">(opcional)</span>
+                )}
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={chosenVoice}
+                  onChange={(e) => setChosenVoice(e.target.value)}
+                  placeholder="Ex: Anderson, Carlos, Mariana, etc."
+                  className="w-full text-slate-800 text-base sm:text-sm py-2.5 px-3.5 pl-10 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600 transition-all font-medium placeholder:text-slate-400"
+                />
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-purple-500">
+                  <Mic className="w-4 h-4" />
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="space-y-1">
             <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1 flex items-center justify-between">
@@ -1159,27 +1171,31 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
               </div>
             </div>
             <p className="text-[11px] text-slate-500 pt-0.5">
-              📱 Necessário para envio de prévias, confirmação e contato direto pelo WhatsApp.
+              {isStudioCompany
+                ? '📱 Necessário para envio de prévias, confirmação e contato direto pelo WhatsApp.'
+                : '📱 Necessário para retorno e atendimento direto pelo WhatsApp.'}
             </p>
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1 flex items-center justify-between">
-              <span>{chosenVoice ? 'Texto para Gravação / Briefing do Pedido:' : 'Qual sua dúvida ou solicitação inicial?'}</span>
-              {chosenVoice && (
-                <span className="text-[10px] text-purple-700 font-bold bg-purple-50 px-2 py-0.5 rounded-full border border-purple-100">
-                  Briefing do Locutor
-                </span>
-              )}
-            </label>
-            <textarea
-              rows={chosenVoice ? 3 : 2}
-              value={initialMsg}
-              onChange={(e) => setInitialMsg(e.target.value)}
-              placeholder={chosenVoice ? "Cole ou digite aqui o texto que o locutor deverá gravar (ou tire dúvidas sobre prazos e valores)..." : "Digite aqui o que você precisa..."}
-              className="w-full text-slate-800 text-base sm:text-sm p-3 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all placeholder:text-slate-400 resize-none"
-            />
-          </div>
+          {isStudioCompany && (
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1 flex items-center justify-between">
+                <span>{chosenVoice ? 'Texto para Gravação / Briefing do Pedido:' : 'Qual sua dúvida ou solicitação inicial?'}</span>
+                {chosenVoice && (
+                  <span className="text-[10px] text-purple-700 font-bold bg-purple-50 px-2 py-0.5 rounded-full border border-purple-100">
+                    Briefing do Locutor
+                  </span>
+                )}
+              </label>
+              <textarea
+                rows={chosenVoice ? 3 : 2}
+                value={initialMsg}
+                onChange={(e) => setInitialMsg(e.target.value)}
+                placeholder={chosenVoice ? "Cole ou digite aqui o texto que o locutor deverá gravar (ou tire dúvidas sobre prazos e valores)..." : "Digite aqui o que você precisa..."}
+                className="w-full text-slate-800 text-base sm:text-sm p-3 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all placeholder:text-slate-400 resize-none"
+              />
+            </div>
+          )}
 
           <div className="pt-2">
             <button
@@ -1338,7 +1354,9 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
             <div className="min-w-0">
               <p className="font-bold leading-tight text-white">Receber aviso no celular quando respondermos?</p>
               <p className="text-[11px] text-indigo-200 line-clamp-1">
-                Ative para o celular apitar e mostrar na tela assim que enviarmos seu áudio ou resposta.
+                {isStudioCompany
+                  ? 'Ative para o celular apitar e mostrar na tela assim que enviarmos seu áudio ou resposta.'
+                  : 'Ative para o celular apitar e mostrar na tela assim que nossa equipe responder.'}
               </p>
             </div>
           </div>
@@ -1370,7 +1388,11 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       {testNotifSent && (
         <div className="bg-emerald-900 border-b border-emerald-700 px-4 py-2 text-white text-xs flex items-center gap-2 animate-fadeIn shrink-0">
           <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-          <span>✅ Alertas Ativados! Você receberá aviso sonoro e notificação no celular assim que enviarmos sua gravação ou resposta.</span>
+          <span>
+            {isStudioCompany
+              ? '✅ Alertas Ativados! Você receberá aviso sonoro e notificação no celular assim que enviarmos sua gravação ou resposta.'
+              : '✅ Alertas Ativados! Você receberá aviso sonoro e notificação no celular assim que nossa equipe responder.'}
+          </span>
         </div>
       )}
 
@@ -1379,7 +1401,11 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
         <div className="bg-indigo-50 border-b border-indigo-100 px-3.5 py-1.5 text-indigo-900 text-[11px] flex items-center gap-2 shrink-0">
           <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0 animate-pulse" />
           <span className="truncate">
-            <strong>Aguarde aqui:</strong> Mantenha esta tela aberta para receber o aviso sonoro ao vivo assim que o produtor enviar seu material.
+            {isStudioCompany ? (
+              <><strong>Aguarde aqui:</strong> Mantenha esta tela aberta para receber o aviso sonoro ao vivo assim que o produtor enviar seu material.</>
+            ) : (
+              <><strong>Aguarde aqui:</strong> Mantenha esta tela aberta para receber o aviso sonoro ao vivo assim que um atendente responder.</>
+            )}
           </span>
         </div>
       )}

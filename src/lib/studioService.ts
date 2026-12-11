@@ -30,14 +30,14 @@ export interface StudioDeliveryRecord {
 export function isBossaStudioCompany(company?: Company | null, companyId?: string): boolean {
   if (company?.isStudioMode) return true;
 
-  const urlText = typeof window !== 'undefined' ? window.location.href.toLowerCase() : '';
+  const urlQuery = typeof window !== 'undefined' ? window.location.search.toLowerCase() : '';
 
   const checkStrings = [
     company?.id,
     company?.slug,
     company?.name,
     companyId,
-    urlText
+    urlQuery
   ].filter(Boolean).map(s => String(s).toLowerCase().trim());
 
   return checkStrings.some(s => 
