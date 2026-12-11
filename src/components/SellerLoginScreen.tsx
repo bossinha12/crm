@@ -47,23 +47,15 @@ export default function SellerLoginScreen({
         }
       });
 
-      // Load local storage fallback
-      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
-      if (savedLocal) {
-        try {
-          const localList: User[] = JSON.parse(savedLocal);
-          localList.forEach(localU => {
-            if (localU.role === 'seller' && !list.some(item => item.id === localU.id)) {
-              list.push(localU);
-            }
-          });
-        } catch (e) {}
-      }
+      // Sync local fallback cache directly with authoritative Firestore state for this company
+      try {
+        localStorage.setItem(`atendepro_local_users_${companyId}`, JSON.stringify(list));
+      } catch (e) {}
 
       setAvailableSellers(list);
     }, (err) => {
       console.warn("Aviso ao carregar vendedores em tempo real:", err);
-      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`);
       if (savedLocal) {
         try {
           const localList: User[] = JSON.parse(savedLocal);
@@ -106,9 +98,9 @@ export default function SellerLoginScreen({
         });
       }
 
-      // 2. Fallback check in local storage
+      // 2. Fallback check in local storage strictly for this company
       if (!targetSeller) {
-        const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+        const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`);
         if (savedLocal) {
           try {
             const localList: User[] = JSON.parse(savedLocal);
@@ -155,7 +147,7 @@ export default function SellerLoginScreen({
           ...updatedSellerData
         };
 
-        const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+        const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`);
         if (savedLocal) {
           try {
             let localList: User[] = JSON.parse(savedLocal);
@@ -165,11 +157,10 @@ export default function SellerLoginScreen({
         }
       }
 
-      // Retrieve persistent avatarUrl if missing from targetSeller
+      // Retrieve persistent avatarUrl if missing from targetSeller (scoped strictly to this company)
       if (!targetSeller.avatarUrl) {
         const storedAvatar = localStorage.getItem(`crm_seller_avatar_${companyId}_${targetSeller.id}`) ||
-                             localStorage.getItem(`crm_seller_avatar_${targetSeller.name.trim().toLowerCase()}`) ||
-                             localStorage.getItem(`crm_seller_avatar_global_${targetSeller.id}`);
+                             localStorage.getItem(`crm_seller_avatar_${companyId}_${targetSeller.name.trim().toLowerCase()}`);
         if (storedAvatar) {
           targetSeller.avatarUrl = storedAvatar;
         }
@@ -187,8 +178,7 @@ export default function SellerLoginScreen({
 
       if (targetSeller.avatarUrl) {
         localStorage.setItem(`crm_seller_avatar_${companyId}_${targetSeller.id}`, targetSeller.avatarUrl);
-        localStorage.setItem(`crm_seller_avatar_${targetSeller.name.trim().toLowerCase()}`, targetSeller.avatarUrl);
-        localStorage.setItem(`crm_seller_avatar_global_${targetSeller.id}`, targetSeller.avatarUrl);
+        localStorage.setItem(`crm_seller_avatar_${companyId}_${targetSeller.name.trim().toLowerCase()}`, targetSeller.avatarUrl);
       }
 
       // Save user session in localStorage strictly for this company

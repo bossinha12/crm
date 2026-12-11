@@ -14,6 +14,7 @@ import {
   RotateCcw, Smartphone, Link2, Loader2, Clock
 } from 'lucide-react';
 import { formatMessageDateTime } from '../lib/formatters';
+import { isBossaStudioCompany } from '../lib/studioService';
 import InternalTeamChat from './InternalTeamChat';
 
 interface MasterDashboardProps {
@@ -248,9 +249,14 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
   const hasSellerLimit = maxSellers > 0;
   const isSellerLimitReached = hasSellerLimit && sellerCount >= maxSellers;
 
-  // Load all users (Vendedores) in real time
+  // Load all users (Vendedores) in real time strictly isolated for this companyId
   useEffect(() => {
     const localKey = `atendepro_local_users_${companyId}`;
+    // Remove legacy global key that could leak sellers between companies
+    try {
+      localStorage.removeItem('atendepro_local_users');
+    } catch (e) {}
+
     const usersRef = collection(db, 'companies', companyId, 'users');
     const unsubUsers = onSnapshot(usersRef, (snapshot) => {
       const firestoreList: User[] = [];
@@ -258,28 +264,14 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
         firestoreList.push({ id: d.id, ...d.data() } as User);
       });
 
-      // Load local users fallback
-      const savedLocal = localStorage.getItem(localKey) || localStorage.getItem('atendepro_local_users');
-      let localUsersList: User[] = [];
-      if (savedLocal) {
-        try {
-          localUsersList = JSON.parse(savedLocal);
-        } catch (e) {}
-      }
-
-      // Merge and keep unique IDs
-      const userMap = new Map<string, User>();
-      localUsersList.forEach(u => userMap.set(u.id, u));
-      firestoreList.forEach(u => userMap.set(u.id, u));
-
-      const merged = Array.from(userMap.values());
-      setUsers(merged);
-
-      // Save sync back to localStorage
-      localStorage.setItem(localKey, JSON.stringify(merged));
+      // Firestore is the source of truth per company so stale localStorage entries never leak across stores
+      setUsers(firestoreList);
+      try {
+        localStorage.setItem(localKey, JSON.stringify(firestoreList));
+      } catch (e) {}
     }, (error) => {
-      console.warn("Aviso em tempo real ao carregar vendedores do Firestore, usando fallback local:", error);
-      const savedLocal = localStorage.getItem(localKey) || localStorage.getItem('atendepro_local_users');
+      console.warn("Aviso em tempo real ao carregar vendedores do Firestore, usando fallback local da empresa:", error);
+      const savedLocal = localStorage.getItem(localKey);
       let localUsersList: User[] = [];
       if (savedLocal) {
         try {
@@ -295,6 +287,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
   // Load all active or closed chats in real time with robust deleted exclusion filter
   useEffect(() => {
     const chatsRefCol = collection(db, 'companies', companyId, 'chats');
+    const deletedKey = `deleted_chats_atendepro_${companyId}`;
     
     const unsubChats = onSnapshot(chatsRefCol, (snapshot) => {
       const list: Chat[] = [];
@@ -309,7 +302,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
         return timeB - timeA;
       });
 
-      const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+      const deletedChatsStr = localStorage.getItem(deletedKey);
       let deletedChatIds: string[] = [];
       if (deletedChatsStr) {
         try {
@@ -354,7 +347,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
       );
 
       if (chatsToPurge.length > 0) {
-        const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+        const deletedKey = `deleted_chats_atendepro_${companyId}`;
+        const deletedChatsStr = localStorage.getItem(deletedKey);
         let deletedChatIds: string[] = [];
         if (deletedChatsStr) {
           try {
@@ -369,7 +363,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
           }
         });
         if (changed) {
-          localStorage.setItem('deleted_chats_atendepro', JSON.stringify(deletedChatIds));
+          localStorage.setItem(deletedKey, JSON.stringify(deletedChatIds));
           setChats(prev => prev.filter(c => !deletedChatIds.includes(c.id)));
         }
       }
@@ -769,8 +763,9 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
     }
     if (!confirm(`Deseja mesmo remover o vendedor "${name}"? Ele perderá acesso ao painel.`)) return;
 
-    // Remove from localStorage first
-    const savedLocal = localStorage.getItem('atendepro_local_users');
+    // Remove strictly from this company's localStorage key
+    const localKey = `atendepro_local_users_${companyId}`;
+    const savedLocal = localStorage.getItem(localKey);
     let localUsersList: User[] = [];
     if (savedLocal) {
       try {
@@ -778,8 +773,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
       } catch (e) {}
     }
     const filteredLocal = localUsersList.filter(u => u.id !== userId);
-    localStorage.setItem(`atendepro_local_users_${companyId}`, JSON.stringify(filteredLocal));
-    localStorage.setItem('atendepro_local_users', JSON.stringify(filteredLocal));
+    localStorage.setItem(localKey, JSON.stringify(filteredLocal));
 
     // Optimistic UI update
     setUsers(prev => prev.filter(u => u.id !== userId));
@@ -805,16 +799,16 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
         lastDeviceName: null
       }, { merge: true });
 
-      // Update local storage
-      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+      // Update local storage strictly for this company
+      const localKey = `atendepro_local_users_${companyId}`;
+      const savedLocal = localStorage.getItem(localKey);
       if (savedLocal) {
         try {
           let localUsersList: User[] = JSON.parse(savedLocal);
           localUsersList = localUsersList.map(u => 
             u.id === userId ? { ...u, deviceId: null, deviceRegisteredAt: null, lastDeviceName: null } : u
           );
-          localStorage.setItem(`atendepro_local_users_${companyId}`, JSON.stringify(localUsersList));
-          localStorage.setItem('atendepro_local_users', JSON.stringify(localUsersList));
+          localStorage.setItem(localKey, JSON.stringify(localUsersList));
         } catch (e) {}
       }
 
@@ -863,8 +857,9 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
 
       const idList = Array.from(uniqueChatIds);
 
-      // Save all deleted IDs to localStorage to hide them permanently in this browser
-      const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+      // Save all deleted IDs to localStorage scoped per company
+      const deletedKey = `deleted_chats_atendepro_${companyId}`;
+      const deletedChatsStr = localStorage.getItem(deletedKey);
       let deletedChatIds: string[] = [];
       if (deletedChatsStr) {
         try {
@@ -876,7 +871,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
           deletedChatIds.push(id);
         }
       });
-      localStorage.setItem('deleted_chats_atendepro', JSON.stringify(deletedChatIds));
+      localStorage.setItem(deletedKey, JSON.stringify(deletedChatIds));
 
       // Optimistic layout wipe
       setChats([]);
@@ -923,7 +918,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
         console.warn("Aviso ao limpar mensagens internas:", internalErr);
       }
 
-      // 5. Wipe potential customer active session stored on browsers
+      // 5. Wipe potential customer active session stored on browsers for this company
+      localStorage.removeItem(`atendepro_client_chat_id_${companyId}`);
       localStorage.removeItem('atendepro_client_chat_id');
 
       alert('Todos os dados de atendimentos e históricos de conversas foram excluídos com sucesso do banco de dados!');
@@ -940,7 +936,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
     try {
       setIsClearing(true);
       
-      const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+      const deletedKey = `deleted_chats_atendepro_${companyId}`;
+      const deletedChatsStr = localStorage.getItem(deletedKey);
       let deletedChatIds: string[] = [];
       if (deletedChatsStr) {
         try {
@@ -949,7 +946,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
       }
       if (!deletedChatIds.includes(chatIdToDelete)) {
         deletedChatIds.push(chatIdToDelete);
-        localStorage.setItem('deleted_chats_atendepro', JSON.stringify(deletedChatIds));
+        localStorage.setItem(deletedKey, JSON.stringify(deletedChatIds));
       }
 
       // Optimistic update
@@ -992,7 +989,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
     try {
       setIsClearing(true);
 
-      const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+      const deletedKey = `deleted_chats_atendepro_${companyId}`;
+      const deletedChatsStr = localStorage.getItem(deletedKey);
       let deletedChatIds: string[] = [];
       if (deletedChatsStr) {
         try {
@@ -1004,7 +1002,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
           deletedChatIds.push(c.id);
         }
       });
-      localStorage.setItem('deleted_chats_atendepro', JSON.stringify(deletedChatIds));
+      localStorage.setItem(deletedKey, JSON.stringify(deletedChatIds));
 
       // Optimistic update
       setChats(prev => prev.filter(c => c.status !== ChatStatus.CLOSED));
@@ -1057,7 +1055,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
 
       const idsToRemove = new Set(oldAndClosedChats.map(c => c.id));
 
-      const deletedChatsStr = localStorage.getItem('deleted_chats_atendepro');
+      const deletedKey = `deleted_chats_atendepro_${companyId}`;
+      const deletedChatsStr = localStorage.getItem(deletedKey);
       let deletedChatIds: string[] = [];
       if (deletedChatsStr) {
         try {
@@ -1069,7 +1068,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
           deletedChatIds.push(c.id);
         }
       });
-      localStorage.setItem('deleted_chats_atendepro', JSON.stringify(deletedChatIds));
+      localStorage.setItem(deletedKey, JSON.stringify(deletedChatIds));
 
       // Optimistic update
       setChats(prev => prev.filter(c => !idsToRemove.has(c.id)));
@@ -1734,11 +1733,11 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                                   isMe={false}
                                   canDelete={true}
                                   onDelete={() => handleDeleteSingleMessageMedia(mirroredChatId || m.chatId, m.id)}
-                                  isStudioDelivery={m.isStudioDelivery}
+                                  isStudioDelivery={Boolean(m.deliveryId || m.downloadUnlocked || (isBossaStudioCompany(liveCompany || company, companyId) && m.isStudioDelivery !== false))}
                                   downloadUnlocked={m.downloadUnlocked}
                                   title={m.text !== '🎤 Mensagem de Voz' ? m.text : undefined}
                                   downloadUrl={m.downloadUnlocked ? m.audioUrl : null}
-                                  fileName={m.fileName || 'Audio_Final_Bossa.mp3'}
+                                  fileName={m.fileName || (isBossaStudioCompany(liveCompany || company, companyId) ? 'Audio_Final_Bossa.mp3' : 'Audio_Atendimento.mp3')}
                                 />
                               </div>
                             )}
@@ -1779,7 +1778,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'jlscalcados' : companyId.replace(/^company_/, ''));
+                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
                     const url = `${window.location.origin}/?empresa=${slug}&view=vendedor`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Vendedor copiado!\n\n${url}\n\nO vendedor só precisará digitar o nome dele e o sistema travará o acesso no aparelho dele.`);
@@ -1793,7 +1792,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'jlscalcados' : companyId.replace(/^company_/, ''));
+                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
                     const url = `${window.location.origin}/?empresa=${slug}&view=gerente`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Dono/Gerente copiado!\n\n${url}`);
@@ -1807,7 +1806,7 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'jlscalcados' : companyId.replace(/^company_/, ''));
+                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
                     const url = `${window.location.origin}/?empresa=${slug}&view=client`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Chat dos Clientes copiado!\n\n${url}`);

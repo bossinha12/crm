@@ -146,10 +146,11 @@ export default function App() {
   const previousCompanyParamRef = useRef(getCompanyIdentifierFromUrl().toLowerCase());
 
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    // Clear leaking global sessions from older versions
+    // Clear leaking global sessions and legacy shared seller lists from older versions
     try {
       localStorage.removeItem('crm_current_user');
       localStorage.removeItem('crm_current_user_atendepro');
+      localStorage.removeItem('atendepro_local_users');
     } catch (e) {}
 
     const params = new URLSearchParams(window.location.search);
@@ -179,7 +180,8 @@ export default function App() {
         const parsed: User = JSON.parse(saved);
         if (parsed && !parsed.avatarUrl) {
           const savedAvatar = localStorage.getItem(`crm_seller_avatar_${activeId}_${parsed.id}`) || 
-                              localStorage.getItem(`crm_seller_avatar_${parsed.name.trim().toLowerCase()}`);
+                              localStorage.getItem(`crm_seller_avatar_company_${activeId}_${parsed.id}`) ||
+                              localStorage.getItem(`crm_seller_avatar_${activeId}_${parsed.name.trim().toLowerCase()}`);
           if (savedAvatar) {
             parsed.avatarUrl = savedAvatar;
           }
@@ -198,6 +200,7 @@ export default function App() {
     try {
       localStorage.removeItem('crm_current_user');
       localStorage.removeItem('crm_current_user_atendepro');
+      localStorage.removeItem('atendepro_local_users');
     } catch (e) {}
 
     if (currentUser) {
@@ -207,7 +210,7 @@ export default function App() {
       if (currentUser.avatarUrl) {
         localStorage.setItem(`crm_seller_avatar_${companyId}_${currentUser.id}`, currentUser.avatarUrl);
         localStorage.setItem(`crm_seller_avatar_${rawTarget}_${currentUser.id}`, currentUser.avatarUrl);
-        localStorage.setItem(`crm_seller_avatar_${currentUser.name.trim().toLowerCase()}`, currentUser.avatarUrl);
+        localStorage.setItem(`crm_seller_avatar_${companyId}_${currentUser.name.trim().toLowerCase()}`, currentUser.avatarUrl);
       }
     } else {
       localStorage.removeItem(`crm_current_user_${companyId}`);

@@ -36,20 +36,18 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
   const [alarmIsSounding, setAlarmIsSounding] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
 
-  // Persistent avatar storage keys
+  // Persistent avatar storage keys (strictly scoped by companyId)
   const avatarStorageKey = `crm_seller_avatar_${companyId}_${sellerUser.id}`;
-  const avatarNameKey = `crm_seller_avatar_${sellerUser.name.trim().toLowerCase()}`;
-  const avatarGlobalKey = `crm_seller_avatar_global_${sellerUser.id}`;
+  const avatarNameKey = `crm_seller_avatar_${companyId}_${sellerUser.name.trim().toLowerCase()}`;
 
   // Seller Profile Photo State
   const [sellerAvatar, setSellerAvatar] = useState<string | null>(() => {
     if (sellerUser.avatarUrl) return sellerUser.avatarUrl;
     const fromStorage = localStorage.getItem(avatarStorageKey) || 
-                        localStorage.getItem(avatarNameKey) || 
-                        localStorage.getItem(avatarGlobalKey);
+                        localStorage.getItem(avatarNameKey);
     if (fromStorage) return fromStorage;
 
-    const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+    const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`);
     if (savedLocal) {
       try {
         const localList: User[] = JSON.parse(savedLocal);
@@ -374,7 +372,6 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
             setSellerAvatar(data.avatarUrl);
             localStorage.setItem(avatarStorageKey, data.avatarUrl);
             localStorage.setItem(avatarNameKey, data.avatarUrl);
-            localStorage.setItem(avatarGlobalKey, data.avatarUrl);
             onUpdateUser?.({ ...sellerUser, avatarUrl: data.avatarUrl });
             return;
           }
@@ -390,7 +387,6 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
               setSellerAvatar(u.avatarUrl);
               localStorage.setItem(avatarStorageKey, u.avatarUrl);
               localStorage.setItem(avatarNameKey, u.avatarUrl);
-              localStorage.setItem(avatarGlobalKey, u.avatarUrl);
               onUpdateUser?.({ ...sellerUser, avatarUrl: u.avatarUrl });
             }
           }
@@ -415,7 +411,6 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
           setSellerAvatar(data.avatarUrl);
           localStorage.setItem(avatarStorageKey, data.avatarUrl);
           localStorage.setItem(avatarNameKey, data.avatarUrl);
-          localStorage.setItem(avatarGlobalKey, data.avatarUrl);
           onUpdateUser?.({ ...sellerUser, avatarUrl: data.avatarUrl });
         }
       } else if (!snapshot.metadata?.fromCache) {
@@ -444,7 +439,6 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
         setSellerAvatar(me.avatarUrl);
         localStorage.setItem(avatarStorageKey, me.avatarUrl);
         localStorage.setItem(avatarNameKey, me.avatarUrl);
-        localStorage.setItem(avatarGlobalKey, me.avatarUrl);
         onUpdateUser?.({ ...sellerUser, avatarUrl: me.avatarUrl });
       }
     }, (error) => {
@@ -677,19 +671,17 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
       const uploadedUrl = await uploadToImgBB(file);
       setSellerAvatar(uploadedUrl);
 
-      // 2. Persistent storage keys (resilient across sessions and devices)
+      // 2. Persistent storage keys (strictly scoped by companyId)
       localStorage.setItem(avatarStorageKey, uploadedUrl);
       localStorage.setItem(avatarNameKey, uploadedUrl);
-      localStorage.setItem(avatarGlobalKey, uploadedUrl);
 
       // Update current user session
       const updatedUser: User = { ...sellerUser, avatarUrl: uploadedUrl };
       localStorage.setItem(`crm_current_user_${companyId}`, JSON.stringify(updatedUser));
-      localStorage.setItem('crm_current_user_atendepro', JSON.stringify(updatedUser));
       onUpdateUser?.(updatedUser);
 
-      // 3. Update localStorage users list
-      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`) || localStorage.getItem('atendepro_local_users');
+      // 3. Update localStorage users list for this company only
+      const savedLocal = localStorage.getItem(`atendepro_local_users_${companyId}`);
       if (savedLocal) {
         try {
           let localList: User[] = JSON.parse(savedLocal);
@@ -699,7 +691,6 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
               : u
           );
           localStorage.setItem(`atendepro_local_users_${companyId}`, JSON.stringify(localList));
-          localStorage.setItem('atendepro_local_users', JSON.stringify(localList));
         } catch (e) {}
       }
 

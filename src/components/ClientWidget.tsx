@@ -43,11 +43,11 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       const urlChatId = params.get('chat') || params.get('chatId');
       if (urlChatId && urlChatId.trim()) {
         const cleanId = urlChatId.trim();
-        localStorage.setItem('atendepro_client_chat_id', cleanId);
+        localStorage.setItem(`atendepro_client_chat_id_${companyId}`, cleanId);
         return cleanId;
       }
     }
-    return localStorage.getItem('atendepro_client_chat_id');
+    return localStorage.getItem(`atendepro_client_chat_id_${companyId}`);
   });
   const [activeChat, setActiveChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -193,10 +193,27 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     }
   };
 
-  // Form Fields for new chat request
+  // Form Fields for new chat request (isolated per company)
   const [chosenVoice, setChosenVoice] = useState<string>(() => (isStudioCompany ? getInitialLocutorFromUrl() : ''));
-  const [clientName, setClientName] = useState(() => localStorage.getItem('atendepro_client_name') || '');
-  const [clientPhone, setClientPhone] = useState(() => localStorage.getItem('atendepro_client_phone') || '');
+  const [clientName, setClientName] = useState(() => localStorage.getItem(`atendepro_client_name_${companyId}`) || '');
+  const [clientPhone, setClientPhone] = useState(() => localStorage.getItem(`atendepro_client_phone_${companyId}`) || '');
+
+  // Keep client session state strictly isolated if companyId switches dynamically
+  useEffect(() => {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const urlChatId = params?.get('chat') || params?.get('chatId');
+    if (urlChatId && urlChatId.trim()) {
+      const cleanId = urlChatId.trim();
+      localStorage.setItem(`atendepro_client_chat_id_${companyId}`, cleanId);
+      setChatId(cleanId);
+    } else {
+      setChatId(localStorage.getItem(`atendepro_client_chat_id_${companyId}`));
+    }
+    setActiveChat(null);
+    setMessages([]);
+    setClientName(localStorage.getItem(`atendepro_client_name_${companyId}`) || '');
+    setClientPhone(localStorage.getItem(`atendepro_client_phone_${companyId}`) || '');
+  }, [companyId]);
 
   // Helper de formatação de telefone / WhatsApp com DDD
   const formatPhoneNumber = (value: string): string => {
@@ -261,16 +278,15 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     activeChatRef.current = activeChat;
   }, [activeChat]);
 
-  // Resolve current seller avatar with multiple resilient fallbacks (local storage cache & chat)
+  // Resolve current seller avatar strictly within this company
   const resolvedSellerAvatar = useMemo(() => {
     if (activeChat?.sellerAvatar) return activeChat.sellerAvatar;
     if (activeChat?.sellerId) {
-      const stored = localStorage.getItem(`crm_seller_avatar_${companyId}_${activeChat.sellerId}`) ||
-                     localStorage.getItem(`crm_seller_avatar_global_${activeChat.sellerId}`);
+      const stored = localStorage.getItem(`crm_seller_avatar_${companyId}_${activeChat.sellerId}`);
       if (stored) return stored;
     }
     if (activeChat?.sellerName) {
-      const stored = localStorage.getItem(`crm_seller_avatar_${activeChat.sellerName.trim().toLowerCase()}`);
+      const stored = localStorage.getItem(`crm_seller_avatar_${companyId}_${activeChat.sellerName.trim().toLowerCase()}`);
       if (stored) return stored;
     }
     return null;
@@ -303,13 +319,13 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       if (snapshot.exists()) {
         const chatData = { id: snapshot.id, ...snapshot.data() } as Chat;
         setActiveChat(chatData);
-        // Save backup of this chat metadata
-        localStorage.setItem(`atendepro_backup_chat_${chatId}`, JSON.stringify(chatData));
+        // Save backup of this chat metadata strictly per company
+        localStorage.setItem(`atendepro_backup_chat_${companyId}_${chatId}`, JSON.stringify(chatData));
       } else {
         // Only wipe if there was an active chat previously loaded (meaning it was actually deleted on the server side)
         if (activeChatRef.current) {
-          localStorage.removeItem(`atendepro_client_chat_id`);
-          localStorage.removeItem('atendepro_client_name');
+          localStorage.removeItem(`atendepro_client_chat_id_${companyId}`);
+          localStorage.removeItem(`atendepro_client_name_${companyId}`);
           setChatId(null);
           setActiveChat(null);
         }
@@ -317,7 +333,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     }, (error) => {
       console.warn("Aviso ao carregar chat ao vivo em tempo real, usando backup local:", error);
       setSyncError(error instanceof Error ? error.message : String(error));
-      const savedChat = localStorage.getItem(`atendepro_backup_chat_${chatId}`);
+      const savedChat = localStorage.getItem(`atendepro_backup_chat_${companyId}_${chatId}`);
       if (savedChat) {
         try {
           setActiveChat(JSON.parse(savedChat));
@@ -473,8 +489,8 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       }
 
       setMessages(msgs);
-      // Save backup of messages
-      localStorage.setItem(`atendepro_backup_msgs_${chatId}`, JSON.stringify(msgs));
+      // Save backup of messages strictly per company
+      localStorage.setItem(`atendepro_backup_msgs_${companyId}_${chatId}`, JSON.stringify(msgs));
       
       // Mark read list for client side (if last message came from seller, write update to chat that customer has seen it)
       const currentActiveChat = activeChatRef.current;
@@ -488,7 +504,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     }, (error) => {
       console.warn("Aviso ao carregar mensagens ao vivo em tempo real, usando backup local:", error);
       setSyncError(error instanceof Error ? error.message : String(error));
-      const savedMsgs = localStorage.getItem(`atendepro_backup_msgs_${chatId}`);
+      const savedMsgs = localStorage.getItem(`atendepro_backup_msgs_${companyId}_${chatId}`);
       if (savedMsgs) {
         try {
           setMessages(JSON.parse(savedMsgs));
@@ -565,12 +581,12 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       createdAt: new Date().toISOString()
     };
 
-    // Define offline backup immediately so the screen transitions instantly and transparently
-    localStorage.setItem(`atendepro_backup_chat_${newChatId}`, JSON.stringify(generatedChat));
-    localStorage.setItem(`atendepro_backup_msgs_${newChatId}`, JSON.stringify([generatedFirstMsg]));
-    localStorage.setItem(`atendepro_client_chat_id`, newChatId);
-    localStorage.setItem('atendepro_client_name', clientName.trim());
-    localStorage.setItem('atendepro_client_phone', clientPhone.trim());
+    // Define offline backup immediately so the screen transitions instantly and transparently (scoped per company)
+    localStorage.setItem(`atendepro_backup_chat_${companyId}_${newChatId}`, JSON.stringify(generatedChat));
+    localStorage.setItem(`atendepro_backup_msgs_${companyId}_${newChatId}`, JSON.stringify([generatedFirstMsg]));
+    localStorage.setItem(`atendepro_client_chat_id_${companyId}`, newChatId);
+    localStorage.setItem(`atendepro_client_name_${companyId}`, clientName.trim());
+    localStorage.setItem(`atendepro_client_phone_${companyId}`, clientPhone.trim());
 
     // Prepare lead record for marketing / promotions
     const leadDocId = cleanPhoneDigits ? `lead_${cleanPhoneDigits}` : `lead_${newChatId}`;
@@ -679,7 +695,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     // Update active state and cache local backups
     const updatedMessages = [...messages, newMsg];
     setMessages(updatedMessages);
-    localStorage.setItem(`atendepro_backup_msgs_${chatId}`, JSON.stringify(updatedMessages));
+    localStorage.setItem(`atendepro_backup_msgs_${companyId}_${chatId}`, JSON.stringify(updatedMessages));
 
     if (activeChat) {
       const updatedChat = {
@@ -691,7 +707,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
         updatedAt: new Date().toISOString()
       };
       setActiveChat(updatedChat);
-      localStorage.setItem(`atendepro_backup_chat_${chatId}`, JSON.stringify(updatedChat));
+      localStorage.setItem(`atendepro_backup_chat_${companyId}_${chatId}`, JSON.stringify(updatedChat));
     }
 
     try {
@@ -779,7 +795,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       // Optimistic update
       const updatedMessages = [...messages, newMsg];
       setMessages(updatedMessages);
-      localStorage.setItem(`atendepro_backup_msgs_${chatId}`, JSON.stringify(updatedMessages));
+      localStorage.setItem(`atendepro_backup_msgs_${companyId}_${chatId}`, JSON.stringify(updatedMessages));
 
       if (activeChat) {
         const updatedChat = {
@@ -791,7 +807,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
           updatedAt: new Date().toISOString()
         };
         setActiveChat(updatedChat);
-        localStorage.setItem(`atendepro_backup_chat_${chatId}`, JSON.stringify(updatedChat));
+        localStorage.setItem(`atendepro_backup_chat_${companyId}_${chatId}`, JSON.stringify(updatedChat));
       }
 
       // Save message to Firestore with ImgBB URL only (no heavy binary stored in DB!)
@@ -936,7 +952,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
 
       const updatedMessages = [...messages, newMsg];
       setMessages(updatedMessages);
-      localStorage.setItem(`atendepro_backup_msgs_${chatId}`, JSON.stringify(updatedMessages));
+      localStorage.setItem(`atendepro_backup_msgs_${companyId}_${chatId}`, JSON.stringify(updatedMessages));
 
       if (activeChat) {
         const updatedChat = {
@@ -948,7 +964,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
           updatedAt: nowIso
         };
         setActiveChat(updatedChat);
-        localStorage.setItem(`atendepro_backup_chat_${chatId}`, JSON.stringify(updatedChat));
+        localStorage.setItem(`atendepro_backup_chat_${companyId}_${chatId}`, JSON.stringify(updatedChat));
       }
 
       const chatDocRef = doc(db, 'companies', companyId, 'chats', chatId);
@@ -986,8 +1002,8 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
 
   const clearChatSession = () => {
     if (confirm('Deseja mesmo encerrar e abrir uma nova solicitação de atendimento?')) {
-      localStorage.removeItem(`atendepro_client_chat_id`);
-      localStorage.removeItem('atendepro_client_name');
+      localStorage.removeItem(`atendepro_client_chat_id_${companyId}`);
+      localStorage.removeItem(`atendepro_client_name_${companyId}`);
       setChatId(null);
       setActiveChat(null);
       setMessages([]);
