@@ -16,6 +16,83 @@ import {
 } from 'lucide-react';
 import { updateDynamicManifestAndIcons } from './lib/dynamicPwa';
 
+// Helper to check exact ID, slug, or exact normalized name match
+function matchesCompanyStrict(c: Company | null | undefined, target: string): boolean {
+  if (!c || !target) return false;
+  const t = target.toLowerCase().trim();
+  const idLower = (c.id || '').toLowerCase();
+  const slugLower = (c.slug || '').toLowerCase();
+  const nameLower = (c.name || '').toLowerCase();
+  const nameClean = nameLower.replace(/[^a-z0-9]/g, '');
+  const targetClean = t.replace(/[^a-z0-9]/g, '');
+  const slugClean = slugLower.replace(/[^a-z0-9]/g, '');
+
+  if (
+    idLower === t ||
+    slugLower === t ||
+    idLower === `company_${t}` ||
+    `company_${slugLower}` === t ||
+    idLower.replace(/^company_/, '') === t.replace(/^company_/, '') ||
+    (targetClean !== '' && slugClean === targetClean) ||
+    (t === 'atendepro_default' && idLower === 'atendepro_default') ||
+    (t === 'larissamoveis' && (idLower === 'atendepro_default' || slugLower === 'larissamoveis'))
+  ) {
+    return true;
+  }
+
+  if (targetClean && nameClean === targetClean) return true;
+  return false;
+}
+
+// Prioritized company lookup: exact ID/slug first, then exact normalized name, then explicit studio aliases only
+function findMatchingCompany(list: Company[], target: string): Company | undefined {
+  if (!target || list.length === 0) return undefined;
+  const t = target.toLowerCase().trim();
+  const targetClean = t.replace(/[^a-z0-9]/g, '');
+
+  // Pass 1: exact ID or slug
+  const exactIdOrSlug = list.find((c) => {
+    const idLower = (c.id || '').toLowerCase();
+    const slugLower = (c.slug || '').toLowerCase();
+    const slugClean = slugLower.replace(/[^a-z0-9]/g, '');
+    return (
+      idLower === t ||
+      slugLower === t ||
+      idLower === `company_${t}` ||
+      `company_${slugLower}` === t ||
+      idLower.replace(/^company_/, '') === t.replace(/^company_/, '') ||
+      (targetClean !== '' && slugClean === targetClean) ||
+      (t === 'atendepro_default' && idLower === 'atendepro_default') ||
+      (t === 'larissamoveis' && (idLower === 'atendepro_default' || slugLower === 'larissamoveis'))
+    );
+  });
+  if (exactIdOrSlug) return exactIdOrSlug;
+
+  // Pass 2: exact cleaned company name
+  if (targetClean) {
+    const exactName = list.find((c) => (c.name || '').toLowerCase().replace(/[^a-z0-9]/g, '') === targetClean);
+    if (exactName) return exactName;
+  }
+
+  // Pass 3: legacy aliases exclusively for the Bossa Studio / Produtora (never catches e.g. bossainforvendasonline)
+  const studioAliases = new Set(['bossa', 'produtora', 'bossaprodutora', 'bossainforprodutora', 'bossamidias']);
+  if (studioAliases.has(targetClean)) {
+    return list.find((c) => {
+      const idLower = (c.id || '').toLowerCase();
+      const slugClean = (c.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const nameClean = (c.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (
+        idLower.includes('produtora') ||
+        slugClean.includes('produtora') ||
+        nameClean.includes('produtora') ||
+        slugClean === 'bossa'
+      );
+    });
+  }
+
+  return undefined;
+}
+
 export default function App() {
   // Parse company and view from URL query parameters
   const getCompanyIdentifierFromUrl = (): string => {
@@ -34,7 +111,9 @@ export default function App() {
     if (cachedCompStr) {
       try {
         const parsed = JSON.parse(cachedCompStr) as Company;
-        if (parsed?.id && parsed?.name?.trim()) return parsed.id;
+        if (parsed?.id && parsed?.name?.trim() && matchesCompanyStrict(parsed, targetParam)) {
+          return parsed.id;
+        }
       } catch (e) {}
     }
     return getCompanyIdentifierFromUrl();
@@ -47,7 +126,9 @@ export default function App() {
     if (cachedCompStr) {
       try {
         const parsed = JSON.parse(cachedCompStr) as Company;
-        if (parsed?.name?.trim()) return parsed;
+        if (parsed?.name?.trim() && matchesCompanyStrict(parsed, targetParam)) {
+          return parsed;
+        }
       } catch (e) {}
     }
     return null;
@@ -61,37 +142,6 @@ export default function App() {
            params.get('admin') === 'super' ||
            hash.includes('superadmin');
   });
-
-  // Helper to match company against target slug or ID accurately
-  const matchesCompany = (c: Company | null | undefined, target: string): boolean => {
-    if (!c || !target) return false;
-    const t = target.toLowerCase().trim();
-    const idLower = (c.id || '').toLowerCase();
-    const slugLower = (c.slug || '').toLowerCase();
-    const nameLower = (c.name || '').toLowerCase();
-    const nameClean = nameLower.replace(/[^a-z0-9]/g, '');
-    const targetClean = t.replace(/[^a-z0-9]/g, '');
-    const slugClean = slugLower.replace(/[^a-z0-9]/g, '');
-
-    if (
-      idLower === t ||
-      slugLower === t ||
-      idLower === `company_${t}` ||
-      `company_${slugLower}` === t ||
-      idLower.replace(/^company_/, '') === t.replace(/^company_/, '') ||
-      (t === 'atendepro_default' && idLower === 'atendepro_default') ||
-      (t === 'larissamoveis' && (idLower === 'atendepro_default' || slugLower === 'larissamoveis'))
-    ) {
-      return true;
-    }
-
-    // Match Bossa Infor Produtora via bossainforprodutora or variations
-    if (targetClean && (nameClean === targetClean || slugClean === targetClean)) return true;
-    if (targetClean.includes('bossa') && (nameClean.includes('bossa') || slugClean.includes('bossa'))) return true;
-    if (targetClean.includes('produtora') && nameClean.includes('produtora')) return true;
-
-    return false;
-  };
 
   const previousCompanyParamRef = useRef(getCompanyIdentifierFromUrl().toLowerCase());
 
@@ -251,7 +301,7 @@ export default function App() {
         previousCompanyParamRef.current = targetIdentifier;
         setCurrentUser(null);
 
-        const matched = allCompaniesList.find(c => matchesCompany(c, targetIdentifier));
+        const matched = findMatchingCompany(allCompaniesList, targetIdentifier);
         if (matched) {
           setCompany(matched);
           setCompanyId(matched.id);
@@ -349,7 +399,7 @@ export default function App() {
           const targetParam = getCompanyIdentifierFromUrl().toLowerCase();
           
           // Match company by slug, exact ID, or company_{slug} strictly among valid companies
-          let matched = fetchedCompanies.find(c => matchesCompany(c, targetParam));
+          let matched = findMatchingCompany(fetchedCompanies, targetParam);
 
           // Check fallback in localStorage
           if (!matched) {
@@ -357,7 +407,7 @@ export default function App() {
             if (savedLocal) {
               try {
                 const parsed = (JSON.parse(savedLocal) as Company[]).filter(c => Boolean(c.name && c.name.trim()));
-                matched = parsed.find(c => matchesCompany(c, targetParam));
+                matched = findMatchingCompany(parsed, targetParam);
               } catch (e) {}
             }
           }
@@ -432,7 +482,7 @@ export default function App() {
           if (savedLocal) {
             try {
               const parsed = (JSON.parse(savedLocal) as Company[]).filter(c => Boolean(c.name && c.name.trim()));
-              matched = parsed.find(c => matchesCompany(c, targetParam));
+              matched = findMatchingCompany(parsed, targetParam);
             } catch (e) {}
           }
 

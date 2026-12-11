@@ -991,6 +991,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
       setChatId(null);
       setActiveChat(null);
       setMessages([]);
+      setChosenVoice('');
       setInitialMsg('');
     }
   };
@@ -1320,7 +1321,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
                   </span>
                 )}
               </h3>
-              {(activeChat?.chosenVoice || activeChat?.locutor || chosenVoice) && (
+              {(isStudioCompany || activeChat?.chosenVoice || activeChat?.locutor) && (activeChat?.chosenVoice || activeChat?.locutor || chosenVoice) && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-500/40 text-purple-100 border border-purple-400/40">
                   <Mic className="w-3 h-3 text-purple-300" />
                   <span>Voz: {activeChat?.chosenVoice || activeChat?.locutor || chosenVoice}</span>
@@ -1586,11 +1587,11 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
                         audioUrl={m.audioUrl!}
                         duration={m.audioDuration}
                         isMe={isMe}
-                        isStudioDelivery={Boolean(m.isStudioDelivery || m.deliveryId || m.downloadUnlocked || isBossaStudioCompany(company, companyId) || activeChat?.isStudioDelivery || activeChat?.hasUnlockedMedia || activeChat?.chosenVoice || activeChat?.locutor)}
+                        isStudioDelivery={Boolean(m.deliveryId || m.downloadUnlocked || (isStudioCompany && m.isStudioDelivery !== false))}
                         downloadUnlocked={Boolean(m.downloadUnlocked)}
                         title={m.text !== '🎤 Mensagem de Voz' ? m.text : undefined}
                         downloadUrl={m.downloadUnlocked ? m.audioUrl : null}
-                        fileName={m.fileName || 'Audio_Final_Bossa.mp3'}
+                        fileName={m.fileName || (isStudioCompany ? 'Audio_Final_Bossa.mp3' : 'Audio_Atendimento.mp3')}
                       />
                     </div>
                   )}
@@ -1609,7 +1610,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
                       )}
 
                       {/* STUDIO EXCLUSIVE: Prévia / Download de Vídeo para o Cliente */}
-                      {Boolean(m.isStudioDelivery || m.deliveryId || m.downloadUnlocked || isBossaStudioCompany(company, companyId) || activeChat?.isStudioDelivery || activeChat?.hasUnlockedMedia || activeChat?.chosenVoice || activeChat?.locutor) && (
+                      {Boolean(m.deliveryId || m.downloadUnlocked || (isStudioCompany && m.isStudioDelivery !== false)) && (
                         <div className="pt-1.5 border-t border-slate-200/80">
                           {m.downloadUnlocked ? (
                             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-xs">
@@ -1619,7 +1620,7 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
                               </div>
                               <button
                                 type="button"
-                                onClick={() => downloadMediaFile(m.videoUrl!, m.fileName || 'Video_Final_Bossa.mp4')}
+                                onClick={() => downloadMediaFile(m.videoUrl!, m.fileName || (isStudioCompany ? 'Video_Final_Bossa.mp4' : 'Video_Atendimento.mp4'))}
                                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-xs rounded-lg transition-all flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
                                 title="Baixar vídeo em alta resolução"
                               >

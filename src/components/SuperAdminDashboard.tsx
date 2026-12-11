@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { db, sanitizeFirestoreData } from '../lib/firebase';
 import { uploadToImgBB } from '../lib/imgbb';
+import { isBossaStudioCompany } from '../lib/studioService';
 import { Company, CompanyLicense, LicensePlanType, LicenseStatus } from '../types';
 import { 
   Building2, Plus, ShieldCheck, ShieldAlert, Lock, Unlock, 
@@ -9,7 +10,7 @@ import {
   DollarSign, Clock, Users, ArrowLeft, RefreshCw, Sparkles, 
   Eye, CheckCircle2, AlertTriangle, Phone, Globe, Layers,
   Upload, Image as ImageIcon, Loader2, X, Infinity as InfinityIcon,
-  Calendar, CalendarPlus, Zap, Award
+  Calendar, CalendarPlus, Zap, Award, Mic
 } from 'lucide-react';
 
 interface SuperAdminDashboardProps {
@@ -85,6 +86,8 @@ export default function SuperAdminDashboard({
   const [formHoursStart, setFormHoursStart] = useState('08:00');
   const [formHoursEnd, setFormHoursEnd] = useState('18:00');
   const [formHoursOfflineMsg, setFormHoursOfflineMsg] = useState('No momento estamos fora do nosso expediente. Deixe sua mensagem e contato que atenderemos você assim que abrirmos!');
+  const [formIsStudioMode, setFormIsStudioMode] = useState(false);
+  const [slugTouched, setSlugTouched] = useState(false);
 
   // Password Change Modal for Companies
   const [passwordModalCompany, setPasswordModalCompany] = useState<Company | null>(null);
@@ -287,6 +290,8 @@ export default function SuperAdminDashboard({
     setFormHoursStart('08:00');
     setFormHoursEnd('18:00');
     setFormHoursOfflineMsg('No momento estamos fora do nosso expediente. Deixe sua mensagem e contato que atenderemos você assim que abrirmos!');
+    setFormIsStudioMode(false);
+    setSlugTouched(false);
     setIsModalOpen(true);
   };
 
@@ -307,6 +312,12 @@ export default function SuperAdminDashboard({
     setFormHoursStart(comp.operatingHours?.startHour || '08:00');
     setFormHoursEnd(comp.operatingHours?.endHour || '18:00');
     setFormHoursOfflineMsg(comp.operatingHours?.offlineMessage || 'No momento estamos fora do nosso expediente. Deixe sua mensagem e contato que atenderemos você assim que abrirmos!');
+    setFormIsStudioMode(
+      comp.isStudioMode !== undefined
+        ? Boolean(comp.isStudioMode)
+        : isBossaStudioCompany(comp, comp.id)
+    );
+    setSlugTouched(true);
     
     const isLife = comp.license?.isLifetime || comp.license?.planType === 'lifetime';
     setFormPlanType(isLife ? 'lifetime' : (comp.license?.planType || (comp.license?.status === 'trial' ? 'trial' : 'monthly')));
@@ -561,7 +572,8 @@ export default function SuperAdminDashboard({
         startHour: formHoursStart || '08:00',
         endHour: formHoursEnd || '18:00',
         offlineMessage: formHoursOfflineMsg.trim()
-      }
+      },
+      isStudioMode: formIsStudioMode
     };
 
     try {
@@ -578,10 +590,14 @@ export default function SuperAdminDashboard({
         createdAt: new Date().toISOString()
       }), { merge: true });
 
-      // Save fallback local storage
+      // Save fallback local storage & refresh cached company
       const updatedList = companies.filter(c => c.id !== companyId);
       updatedList.unshift(companyData);
       localStorage.setItem('crm_local_companies', JSON.stringify(updatedList));
+      try {
+        localStorage.setItem(`crm_cached_company_${rawSlug.toLowerCase()}`, JSON.stringify(companyData));
+        localStorage.setItem(`crm_cached_company_${companyId.toLowerCase()}`, JSON.stringify(companyData));
+      } catch (e) {}
 
       setIsModalOpen(false);
     } catch (err) {
@@ -1040,6 +1056,13 @@ export default function SuperAdminDashboard({
                             Matriz Original
                           </span>
                         )}
+
+                        {isBossaStudioCompany(comp, comp.id) && (
+                          <span className="text-[10px] bg-purple-950 text-purple-300 border border-purple-700/80 px-2 py-0.5 rounded-full font-bold flex items-center gap-1">
+                            <Mic className="w-3 h-3 text-purple-400" />
+                            <span>Modo Produtora</span>
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
@@ -1230,9 +1253,10 @@ export default function SuperAdminDashboard({
                     required
                     value={formName}
                     onChange={(e) => {
-                      setFormName(e.target.value);
-                      if (!editingCompany && !formSlug) {
-                        setFormSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''));
+                      const val = e.target.value;
+                      setFormName(val);
+                      if (!editingCompany && !slugTouched) {
+                        setFormSlug(val.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''));
                       }
                     }}
                     placeholder="Ex: Silva Estofados"
@@ -1248,7 +1272,10 @@ export default function SuperAdminDashboard({
                     type="text"
                     required
                     value={formSlug}
-                    onChange={(e) => setFormSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''))}
+                    onChange={(e) => {
+                      setSlugTouched(true);
+                      setFormSlug(e.target.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''));
+                    }}
                     placeholder="Ex: silva-estofados"
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl py-2.5 px-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -1693,6 +1720,40 @@ export default function SuperAdminDashboard({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Row 7: Modo Exclusivo Produtora / Estúdio (Bossa Mídias) */}
+              <div className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-4 sm:p-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-purple-500/15 border border-purple-500/30 text-purple-400 flex items-center justify-center shrink-0">
+                      <Mic className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                        Modelo de Atendimento / Formulário
+                      </h4>
+                      <p className="text-[11px] text-slate-400">
+                        {formIsStudioMode
+                          ? 'Produtora / Estúdio: exibe Locutor/Voz, Briefing, Prévias bloqueadas e Turso.'
+                          : 'Comercial Padrão: cliente entra apenas com Nome e WhatsApp com DDD.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <label className="relative inline-flex items-center cursor-pointer select-none shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={formIsStudioMode}
+                      onChange={(e) => setFormIsStudioMode(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+                    <span className="ml-2.5 text-xs font-bold text-slate-300">
+                      {formIsStudioMode ? '🎙️ Produtora' : '🛒 Padrão'}
+                    </span>
+                  </label>
+                </div>
               </div>
 
               </div>

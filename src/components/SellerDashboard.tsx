@@ -1817,16 +1817,16 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
                               isMe={isSeller}
                               canDelete={true}
                               onDelete={() => handleDeleteProjectFromDatabase(m.id, m.deliveryId, m.audioUrl)}
-                              isStudioDelivery={Boolean(m.isStudioDelivery || isBossaStudioCompany(company, companyId))}
+                              isStudioDelivery={Boolean(m.deliveryId || m.downloadUnlocked || (isBossaStudioCompany(company, companyId) && m.isStudioDelivery !== false))}
                               downloadUnlocked={Boolean(m.downloadUnlocked)}
                               title={m.text !== '🎤 Mensagem de Voz' ? m.text : undefined}
                               canUnlock={Boolean(isSeller && !m.downloadUnlocked)}
                               onUnlock={() => handleUnlockStudioMessage(m.id, m.deliveryId, 'audio')}
                               downloadUrl={m.downloadUnlocked ? m.audioUrl : null}
-                              fileName={m.fileName || 'Audio_Final_Bossa.mp3'}
+                              fileName={m.fileName || (isBossaStudioCompany(company, companyId) ? 'Audio_Final_Bossa.mp3' : 'Audio_Atendimento.mp3')}
                             />
                             {/* Botão de Excluir Projeto do Turso para não acumular lixo */}
-                            {isSeller && (m.isStudioDelivery || isBossaStudioCompany(company, companyId)) && (
+                            {isSeller && Boolean(m.deliveryId || (isBossaStudioCompany(company, companyId) && m.isStudioDelivery !== false)) && (
                               <div className="flex items-center justify-between pt-1">
                                 {m.downloadUnlocked ? (
                                   <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
@@ -1867,7 +1867,7 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
                             )}
 
                             {/* STUDIO EXCLUSIVE: Prévia / Liberação de Vídeo */}
-                            {Boolean(m.isStudioDelivery || isBossaStudioCompany(company, companyId)) && (
+                            {Boolean(m.deliveryId || m.downloadUnlocked || (isBossaStudioCompany(company, companyId) && m.isStudioDelivery !== false)) && (
                               <div className="pt-1.5 border-t border-slate-700/60">
                                 {m.downloadUnlocked ? (
                                   <div className="bg-emerald-950/80 border border-emerald-700/80 rounded-xl p-2.5 flex flex-col gap-2">

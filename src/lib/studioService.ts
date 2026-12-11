@@ -28,24 +28,63 @@ export interface StudioDeliveryRecord {
 
 // Checks if a company is the Bossa Studio (or has isStudioMode enabled)
 export function isBossaStudioCompany(company?: Company | null, companyId?: string): boolean {
-  if (company?.isStudioMode) return true;
+  // Explicit flag saved on company document always takes precedence
+  if (company?.isStudioMode === true) return true;
+  if (company?.isStudioMode === false) return false;
 
-  const urlQuery = typeof window !== 'undefined' ? window.location.search.toLowerCase() : '';
+  let urlCompanyParam = '';
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    urlCompanyParam = (
+      params.get('empresa') ||
+      params.get('company') ||
+      params.get('e') ||
+      params.get('c') ||
+      params.get('slug') ||
+      ''
+    )
+      .toLowerCase()
+      .trim();
+  }
 
-  const checkStrings = [
-    company?.id,
-    company?.slug,
-    company?.name,
-    companyId,
-    urlQuery
-  ].filter(Boolean).map(s => String(s).toLowerCase().trim());
+  // When a loaded company object is available, inspect its own metadata only
+  const rawCandidates = company
+    ? [company.id, company.slug, company.name]
+    : [companyId, urlCompanyParam];
 
-  return checkStrings.some(s => 
-    s.includes('bossa') || 
-    s.includes('estudio') || 
-    s.includes('produtora') || 
-    s === 'bossa'
-  );
+  const studioExactIds = new Set([
+    'bossa',
+    'bossainfor',
+    'bossainforprodutora',
+    'bossaprodutora',
+    'bossamidias',
+    'bossamidia',
+    'bossaestudio'
+  ]);
+
+  return rawCandidates
+    .filter(Boolean)
+    .some((raw) => {
+      const lower = String(raw).toLowerCase().trim();
+      const normalized = lower.replace(/^company_/, '').replace(/[^a-z0-9]/g, '');
+
+      // Exact match for studio/produtora identifiers (excludes e.g. bossainforvendasonline)
+      if (studioExactIds.has(normalized)) return true;
+
+      // Explicit producer/studio keywords
+      if (
+        lower.includes('produtora') ||
+        lower.includes('estudio') ||
+        lower.includes('estúdio') ||
+        normalized.includes('bossamidias') ||
+        normalized.includes('bossamidia') ||
+        normalized.includes('bossaprodutora')
+      ) {
+        return true;
+      }
+
+      return false;
+    });
 }
 
 // Check Turso backend health status
