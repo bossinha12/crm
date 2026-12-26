@@ -37,6 +37,10 @@ export default function ClientWidget({ companyId, companyName, companyLogo, comp
     setLogoFailed(false);
   }, [effectiveCompanyLogo]);
 
+  useEffect(() => {
+    crmAlarm.setCompanyContext(company?.slug || companyId);
+  }, [company?.slug, companyId]);
+
   const [chatId, setChatId] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);

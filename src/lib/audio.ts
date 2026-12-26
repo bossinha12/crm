@@ -1,5 +1,258 @@
 type UnlockListener = (unlocked: boolean) => void;
 
+export type SoundProfileId =
+  | 'campainha'
+  | 'telefone'
+  | 'cristal'
+  | 'turbo'
+  | 'melodia'
+  | 'digital';
+
+export interface SoundProfileMeta {
+  id: SoundProfileId;
+  name: string;
+  description: string;
+}
+
+export const SOUND_PROFILES: SoundProfileMeta[] = [
+  {
+    id: 'campainha',
+    name: 'Campainha Clássica',
+    description: 'Acorde suave crescente (tradicional)',
+  },
+  {
+    id: 'telefone',
+    name: 'Telefone Retrô',
+    description: 'Toque tremido de telefone fixo antigo',
+  },
+  {
+    id: 'cristal',
+    name: 'Sino Cristal',
+    description: 'Arpejo agudo e brilhante de sino',
+  },
+  {
+    id: 'turbo',
+    name: 'Alerta Turbo',
+    description: 'Pulso duplo forte para locais barulhentos',
+  },
+  {
+    id: 'melodia',
+    name: 'Melodia Suave',
+    description: 'Sequência alegre estilo marimba',
+  },
+  {
+    id: 'digital',
+    name: 'Bip Digital',
+    description: 'Toque moderno e rápido em três bips',
+  },
+];
+
+const SOUND_PROFILE_IDS = new Set<SoundProfileId>(SOUND_PROFILES.map((p) => p.id));
+
+function normalizeCompanyKey(companyKey?: string | null): string {
+  return String(companyKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+}
+
+function getSoundStorageKey(companyKey: string): string {
+  return `atendepro_sound_profile_${normalizeCompanyKey(companyKey) || 'default'}`;
+}
+
+/**
+ * Deterministic hash so different stores automatically get different
+ * default ringtones out of the box on the very first visit.
+ */
+export function getDefaultSoundProfileForCompany(companyKey?: string | null): SoundProfileId {
+  const key = normalizeCompanyKey(companyKey);
+  if (!key) return 'campainha';
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const idx = Math.abs(hash) % SOUND_PROFILES.length;
+  return SOUND_PROFILES[idx].id;
+}
+
+export function getSavedSoundProfileForCompany(companyKey?: string | null): SoundProfileId {
+  const key = normalizeCompanyKey(companyKey);
+  if (typeof window !== 'undefined' && key) {
+    try {
+      const saved = localStorage.getItem(getSoundStorageKey(key)) as SoundProfileId | null;
+      if (saved && SOUND_PROFILE_IDS.has(saved)) {
+        return saved;
+      }
+    } catch (e) {}
+  }
+  return getDefaultSoundProfileForCompany(key);
+}
+
+export function saveSoundProfileForCompany(companyKey: string, profileId: SoundProfileId): void {
+  const key = normalizeCompanyKey(companyKey);
+  if (typeof window === 'undefined' || !key) return;
+  try {
+    localStorage.setItem(getSoundStorageKey(key), profileId);
+  } catch (e) {}
+}
+
+function playOscTone(
+  ctx: AudioContext,
+  startTime: number,
+  duration: number,
+  freq: number,
+  type: OscillatorType,
+  peakGain: number,
+  endFreq?: number
+) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, startTime);
+  if (endFreq !== undefined && endFreq !== freq) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + duration * 0.85);
+  }
+  gain.gain.setValueAtTime(0.001, startTime);
+  gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.025, duration * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startTime);
+  osc.stop(startTime + duration + 0.03);
+}
+
+function addWavTone(
+  t: number,
+  start: number,
+  dur: number,
+  f1: number,
+  f2: number | null,
+  amp: number,
+  shape: 'sine' | 'tri' | 'sq' = 'sine',
+  tremoloHz = 0
+): number {
+  if (t < start || t > start + dur) return 0;
+  const localT = t - start;
+  const env = Math.min(1, localT / 0.015) * Math.exp(-3.2 * (localT / dur));
+  const mod = tremoloHz > 0 ? 0.65 + 0.35 * Math.sin(2 * Math.PI * tremoloHz * localT) : 1;
+
+  const wave = (freq: number) => {
+    const phase = 2 * Math.PI * freq * localT;
+    if (shape === 'sq') {
+      return Math.tanh(2.4 * Math.sin(phase)) * 0.72;
+    }
+    if (shape === 'tri') {
+      return (2 / Math.PI) * Math.asin(Math.sin(phase));
+    }
+    return Math.sin(phase);
+  };
+
+  let s = wave(f1);
+  if (f2 !== null) {
+    s += 0.52 * wave(f2);
+  }
+  return s * amp * env * mod;
+}
+
+function renderProfileLoopWav(profileId: SoundProfileId, t: number): number {
+  switch (profileId) {
+    case 'telefone': {
+      // Classic trilled retro telephone ring (two bursts)
+      let s = 0;
+      const inBurst1 = t >= 0.0 && t <= 0.55;
+      const inBurst2 = t >= 0.72 && t <= 1.27;
+      if (inBurst1 || inBurst2) {
+        const trill = Math.sin(2 * Math.PI * 18 * t) >= 0 ? 1 : 0.3;
+        s += (Math.sin(2 * Math.PI * 840 * t) + 0.65 * Math.sin(2 * Math.PI * 1050 * t)) * 0.36 * trill;
+        s += 0.2 * Math.sin(2 * Math.PI * 440 * t);
+      }
+      return s;
+    }
+    case 'cristal': {
+      // Sparkling high bell arpeggio
+      return (
+        addWavTone(t, 0.0, 0.42, 1046.5, 2093.0, 0.34, 'sine') +
+        addWavTone(t, 0.13, 0.42, 1318.51, 2637.02, 0.34, 'sine') +
+        addWavTone(t, 0.26, 0.48, 1567.98, 3135.96, 0.36, 'sine') +
+        addWavTone(t, 0.42, 0.78, 2093.0, 3135.96, 0.38, 'sine')
+      );
+    }
+    case 'turbo': {
+      // Urgent bold double-pulse alert
+      return (
+        addWavTone(t, 0.0, 0.24, 880, 1174.66, 0.46, 'sq') +
+        addWavTone(t, 0.28, 0.24, 1174.66, 1567.98, 0.48, 'sq') +
+        addWavTone(t, 0.72, 0.24, 880, 1174.66, 0.46, 'sq') +
+        addWavTone(t, 1.0, 0.32, 1396.91, 1760.0, 0.50, 'sq')
+      );
+    }
+    case 'melodia': {
+      // Warm cheerful marimba motif
+      return (
+        addWavTone(t, 0.0, 0.26, 783.99, 1567.98, 0.40, 'tri') +
+        addWavTone(t, 0.22, 0.26, 659.25, 1318.51, 0.38, 'tri') +
+        addWavTone(t, 0.44, 0.28, 880.0, 1760.0, 0.42, 'tri') +
+        addWavTone(t, 0.68, 0.58, 1174.66, 1760.0, 0.44, 'sine')
+      );
+    }
+    case 'digital': {
+      // Crisp 3-blip modern notification
+      return (
+        addWavTone(t, 0.0, 0.14, 587.33, 1174.66, 0.40, 'sq') +
+        addWavTone(t, 0.17, 0.14, 739.99, 1479.98, 0.42, 'sq') +
+        addWavTone(t, 0.34, 0.18, 880.0, 1760.0, 0.44, 'sq') +
+        addWavTone(t, 0.62, 0.32, 1174.66, 1760.0, 0.40, 'tri')
+      );
+    }
+    case 'campainha':
+    default: {
+      return (
+        addWavTone(t, 0.0, 0.34, 659.25, 987.77, 0.45, 'sine') +
+        addWavTone(t, 0.16, 0.38, 830.61, 1318.51, 0.48, 'sine') +
+        addWavTone(t, 0.32, 0.62, 987.77, 1661.22, 0.52, 'sine') +
+        addWavTone(t, 0.95, 0.30, 880.0, 1318.51, 0.42, 'sine')
+      );
+    }
+  }
+}
+
+function renderProfileShortWav(profileId: SoundProfileId, t: number): number {
+  switch (profileId) {
+    case 'telefone':
+      return addWavTone(t, 0.0, 0.22, 840, 1050, 0.42, 'sine', 18) + addWavTone(t, 0.28, 0.24, 960, 1200, 0.42, 'sine', 18);
+    case 'cristal':
+      return addWavTone(t, 0.0, 0.25, 1318.51, 2637.02, 0.36, 'sine') + addWavTone(t, 0.11, 0.42, 2093.0, 3135.96, 0.38, 'sine');
+    case 'turbo':
+      return addWavTone(t, 0.0, 0.16, 880, 1174.66, 0.44, 'sq') + addWavTone(t, 0.19, 0.22, 1318.51, 1567.98, 0.46, 'sq');
+    case 'melodia':
+      return addWavTone(t, 0.0, 0.20, 783.99, null, 0.46, 'tri') + addWavTone(t, 0.14, 0.34, 1174.66, 1760.0, 0.46, 'sine');
+    case 'digital':
+      return addWavTone(t, 0.0, 0.11, 739.99, null, 0.44, 'sq') + addWavTone(t, 0.14, 0.20, 1174.66, null, 0.46, 'sq');
+    case 'campainha':
+    default:
+      return addWavTone(t, 0.0, 0.28, 698.46, null, 0.55, 'sine') + addWavTone(t, 0.12, 0.46, 987.77, null, 0.62, 'sine');
+  }
+}
+
+function getProfileVibratePattern(profileId: SoundProfileId): number[] {
+  switch (profileId) {
+    case 'telefone':
+      return [500, 150, 500, 450];
+    case 'cristal':
+      return [120, 80, 120, 80, 260];
+    case 'turbo':
+      return [280, 90, 280, 90, 280, 90, 600];
+    case 'melodia':
+      return [180, 100, 260, 100, 360];
+    case 'digital':
+      return [90, 70, 90, 70, 90, 220];
+    case 'campainha':
+    default:
+      return [450, 200, 450, 200, 700];
+  }
+}
+
 class CRMAlarm {
   private audioCtx: AudioContext | null = null;
   private intervalId: any = null;
@@ -11,9 +264,11 @@ class CRMAlarm {
   private htmlShortUnlocked = false;
   private unlockInFlight = false;
   private htmlLoopAudio: HTMLAudioElement | null = null;
-  private htmlLoopUrl: string | null = null;
   private htmlShortAudio: HTMLAudioElement | null = null;
-  private htmlShortUrl: string | null = null;
+  private loopUrlCache: Map<SoundProfileId, string> = new Map();
+  private shortUrlCache: Map<SoundProfileId, string> = new Map();
+  private activeProfileId: SoundProfileId = 'campainha';
+  private activeCompanyKey = '';
   private wakeLockSentinel: any = null;
   private keepAwakeDesired = false;
   private unlockListeners: Set<UnlockListener> = new Set();
@@ -21,6 +276,51 @@ class CRMAlarm {
   public isMobile(): boolean {
     if (typeof navigator === 'undefined') return false;
     return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+  }
+
+  public getSoundProfile(): SoundProfileId {
+    return this.activeProfileId;
+  }
+
+  public setCompanyContext(companyKey?: string | null): SoundProfileId {
+    const normalized = normalizeCompanyKey(companyKey);
+    this.activeCompanyKey = normalized;
+    const resolved = getSavedSoundProfileForCompany(normalized);
+    this.applyProfile(resolved);
+    return resolved;
+  }
+
+  public setSoundProfile(profileId: SoundProfileId, companyKey?: string | null): void {
+    const validId: SoundProfileId = SOUND_PROFILE_IDS.has(profileId) ? profileId : 'campainha';
+    const targetCompany = normalizeCompanyKey(companyKey) || this.activeCompanyKey;
+    if (targetCompany) {
+      this.activeCompanyKey = targetCompany;
+      saveSoundProfileForCompany(targetCompany, validId);
+    }
+    this.applyProfile(validId);
+  }
+
+  private applyProfile(profileId: SoundProfileId) {
+    if (this.activeProfileId === profileId && this.htmlLoopAudio && this.htmlShortAudio) {
+      return;
+    }
+    this.activeProfileId = profileId;
+
+    const loopUrl = this.getLoopWavUrl(profileId);
+    if (this.htmlLoopAudio && loopUrl && this.htmlLoopAudio.src !== loopUrl) {
+      const wasPlaying = !this.htmlLoopAudio.paused;
+      this.htmlLoopAudio.src = loopUrl;
+      this.htmlLoopAudio.load();
+      if (wasPlaying && this.isPlaying && !this.isMuted) {
+        this.htmlLoopAudio.play().catch(() => {});
+      }
+    }
+
+    const shortUrl = this.getShortWavUrl(profileId);
+    if (this.htmlShortAudio && shortUrl && this.htmlShortAudio.src !== shortUrl) {
+      this.htmlShortAudio.src = shortUrl;
+      this.htmlShortAudio.load();
+    }
   }
 
   private notifyUnlockListeners() {
@@ -98,64 +398,55 @@ class CRMAlarm {
     }
   }
 
+  private getLoopWavUrl(profileId: SoundProfileId): string | null {
+    const cached = this.loopUrlCache.get(profileId);
+    if (cached) return cached;
+    const url = this.createWavDataUrl(1.85, (t) => renderProfileLoopWav(profileId, t));
+    if (url) this.loopUrlCache.set(profileId, url);
+    return url;
+  }
+
+  private getShortWavUrl(profileId: SoundProfileId): string | null {
+    const cached = this.shortUrlCache.get(profileId);
+    if (cached) return cached;
+    const url = this.createWavDataUrl(0.62, (t) => renderProfileShortWav(profileId, t));
+    if (url) this.shortUrlCache.set(profileId, url);
+    return url;
+  }
+
   private ensureHtmlLoopAudio(): HTMLAudioElement | null {
     if (typeof Audio === 'undefined') return null;
-    if (this.htmlLoopAudio) return this.htmlLoopAudio;
+    const url = this.getLoopWavUrl(this.activeProfileId);
+    if (!url) return null;
 
-    if (!this.htmlLoopUrl) {
-      this.htmlLoopUrl = this.createWavDataUrl(1.8, (t) => {
-        let sample = 0;
-        const addTone = (start: number, dur: number, f1: number, f2: number, amp: number) => {
-          if (t >= start && t <= start + dur) {
-            const localT = t - start;
-            const env = Math.min(1, localT / 0.02) * Math.exp(-3.4 * (localT / dur));
-            sample += (Math.sin(2 * Math.PI * f1 * localT) + 0.55 * Math.sin(2 * Math.PI * f2 * localT)) * amp * env;
-          }
-        };
-        // Loud, unmistakable melodic ringtone pattern
-        addTone(0.0, 0.34, 659.25, 987.77, 0.45);
-        addTone(0.16, 0.38, 830.61, 1318.51, 0.48);
-        addTone(0.32, 0.62, 987.77, 1661.22, 0.52);
-        addTone(0.95, 0.30, 880.0, 1318.51, 0.42);
-        return sample;
-      });
+    if (!this.htmlLoopAudio) {
+      const el = new Audio(url);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 1.0;
+      this.htmlLoopAudio = el;
+    } else if (this.htmlLoopAudio.src !== url) {
+      this.htmlLoopAudio.src = url;
+      this.htmlLoopAudio.load();
     }
-
-    if (!this.htmlLoopUrl) return null;
-    const el = new Audio(this.htmlLoopUrl);
-    el.loop = true;
-    el.preload = 'auto';
-    el.volume = 1.0;
-    this.htmlLoopAudio = el;
-    return el;
+    return this.htmlLoopAudio;
   }
 
   private ensureHtmlShortAudio(): HTMLAudioElement | null {
     if (typeof Audio === 'undefined') return null;
-    if (this.htmlShortAudio) return this.htmlShortAudio;
+    const url = this.getShortWavUrl(this.activeProfileId);
+    if (!url) return null;
 
-    if (!this.htmlShortUrl) {
-      this.htmlShortUrl = this.createWavDataUrl(0.65, (t) => {
-        let sample = 0;
-        if (t <= 0.28) {
-          const env = Math.min(1, t / 0.018) * Math.exp(-4.5 * (t / 0.28));
-          sample += Math.sin(2 * Math.PI * 698.46 * t) * 0.55 * env;
-        }
-        if (t >= 0.12 && t <= 0.58) {
-          const lt = t - 0.12;
-          const env = Math.min(1, lt / 0.018) * Math.exp(-4.0 * (lt / 0.46));
-          sample += Math.sin(2 * Math.PI * 987.77 * lt) * 0.62 * env;
-        }
-        return sample;
-      });
+    if (!this.htmlShortAudio) {
+      const el = new Audio(url);
+      el.preload = 'auto';
+      el.volume = 1.0;
+      this.htmlShortAudio = el;
+    } else if (this.htmlShortAudio.src !== url) {
+      this.htmlShortAudio.src = url;
+      this.htmlShortAudio.load();
     }
-
-    if (!this.htmlShortUrl) return null;
-    const el = new Audio(this.htmlShortUrl);
-    el.preload = 'auto';
-    el.volume = 1.0;
-    this.htmlShortAudio = el;
-    return el;
+    return this.htmlShortAudio;
   }
 
   private primeHtmlAudio(el: HTMLAudioElement | null, onDone: (ok: boolean) => void) {
@@ -191,7 +482,6 @@ class CRMAlarm {
   }
 
   constructor() {
-    // Automatically unlock AudioContext AND both HTML5 <audio> channels on user gestures
     if (typeof window !== 'undefined') {
       const handleGestureUnlock = () => {
         if (this.audioCtxUnlocked && this.htmlLoopUnlocked && this.htmlShortUnlocked) {
@@ -209,7 +499,6 @@ class CRMAlarm {
       window.addEventListener('pointerdown', handleGestureUnlock, { passive: true });
       window.addEventListener('keydown', handleGestureUnlock, { passive: true });
 
-      // Reacquire WakeLock and resume playing loop when returning to the app on mobile
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
@@ -228,12 +517,15 @@ class CRMAlarm {
   private ensureContext(): AudioContext | null {
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
       if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().then(() => {
-          if (this.audioCtx?.state === 'running' && !this.audioCtxUnlocked) {
-            this.audioCtxUnlocked = true;
-            this.notifyUnlockListeners();
-          }
-        }).catch(() => {});
+        this.audioCtx
+          .resume()
+          .then(() => {
+            if (this.audioCtx?.state === 'running' && !this.audioCtxUnlocked) {
+              this.audioCtxUnlocked = true;
+              this.notifyUnlockListeners();
+            }
+          })
+          .catch(() => {});
       } else if (this.audioCtx.state === 'running' && !this.audioCtxUnlocked) {
         this.audioCtxUnlocked = true;
         this.notifyUnlockListeners();
@@ -251,7 +543,7 @@ class CRMAlarm {
         return this.audioCtx;
       }
     } catch (e) {
-      console.warn("Web Audio API not supported:", e);
+      console.warn('Web Audio API not supported:', e);
     }
     return null;
   }
@@ -282,38 +574,152 @@ class CRMAlarm {
     } catch (e) {}
   }
 
-  /**
-   * Plays a single alert chime for instant confirmation.
-   */
-  public playTestBeep() {
-    if (this.isMuted) return;
-    if (this.isMobile()) {
-      this.playShortHtmlFallback();
+  private synthesizeRingPulse(ctx: AudioContext, profileId: SoundProfileId) {
+    const t = ctx.currentTime;
+
+    switch (profileId) {
+      case 'telefone': {
+        // Two classic trilled retro telephone ring bursts
+        const offsets = [0, 0.72];
+        offsets.forEach((base) => {
+          for (let i = 0; i < 6; i++) {
+            const st = t + base + i * 0.085;
+            playOscTone(ctx, st, 0.075, i % 2 === 0 ? 840 : 980, 'triangle', 0.28);
+            playOscTone(ctx, st, 0.075, i % 2 === 0 ? 1050 : 1220, 'sine', 0.22);
+          }
+        });
+        break;
+      }
+      case 'cristal': {
+        // Sparkling high bell arpeggio
+        playOscTone(ctx, t, 0.42, 1046.5, 'sine', 0.26);
+        playOscTone(ctx, t, 0.36, 2093.0, 'sine', 0.14);
+        playOscTone(ctx, t + 0.13, 0.42, 1318.51, 'sine', 0.28);
+        playOscTone(ctx, t + 0.13, 0.36, 2637.02, 'sine', 0.14);
+        playOscTone(ctx, t + 0.26, 0.48, 1567.98, 'sine', 0.30);
+        playOscTone(ctx, t + 0.42, 0.78, 2093.0, 'sine', 0.32);
+        playOscTone(ctx, t + 0.42, 0.60, 3135.96, 'triangle', 0.12);
+        break;
+      }
+      case 'turbo': {
+        // Loud urgent double-pulse rising siren alert
+        playOscTone(ctx, t, 0.24, 880, 'sawtooth', 0.18, 1174.66);
+        playOscTone(ctx, t, 0.24, 880, 'square', 0.14, 1174.66);
+        playOscTone(ctx, t + 0.28, 0.24, 1174.66, 'sawtooth', 0.20, 1567.98);
+        playOscTone(ctx, t + 0.72, 0.24, 880, 'sawtooth', 0.18, 1174.66);
+        playOscTone(ctx, t + 1.0, 0.34, 1396.91, 'square', 0.20, 1760.0);
+        break;
+      }
+      case 'melodia': {
+        // Warm cheerful marimba motif
+        playOscTone(ctx, t, 0.26, 783.99, 'triangle', 0.30);
+        playOscTone(ctx, t + 0.22, 0.26, 659.25, 'triangle', 0.28);
+        playOscTone(ctx, t + 0.44, 0.28, 880.0, 'triangle', 0.32);
+        playOscTone(ctx, t + 0.68, 0.56, 1174.66, 'sine', 0.34);
+        playOscTone(ctx, t + 0.68, 0.40, 1760.0, 'triangle', 0.14);
+        break;
+      }
+      case 'digital': {
+        // Crisp 3-blip modern digital tone
+        playOscTone(ctx, t, 0.14, 587.33, 'square', 0.15);
+        playOscTone(ctx, t + 0.17, 0.14, 739.99, 'square', 0.17);
+        playOscTone(ctx, t + 0.34, 0.16, 880.0, 'square', 0.19);
+        playOscTone(ctx, t + 0.62, 0.34, 1174.66, 'triangle', 0.28, 1479.98);
+        break;
+      }
+      case 'campainha':
+      default: {
+        // Classic warm rising triad chime
+        playOscTone(ctx, t, 0.32, 659.25, 'sine', 0.28);
+        playOscTone(ctx, t, 0.32, 987.77, 'triangle', 0.16);
+        playOscTone(ctx, t + 0.16, 0.36, 830.61, 'sine', 0.32);
+        playOscTone(ctx, t + 0.16, 0.36, 1318.51, 'triangle', 0.18);
+        playOscTone(ctx, t + 0.32, 0.58, 987.77, 'sine', 0.36);
+        playOscTone(ctx, t + 0.32, 0.58, 1661.22, 'triangle', 0.20);
+        break;
+      }
     }
+  }
+
+  private synthesizeShortChime(ctx: AudioContext, profileId: SoundProfileId, isReply: boolean) {
+    const t = ctx.currentTime;
+    const gainScale = isReply ? 0.85 : 1.0;
+
+    switch (profileId) {
+      case 'telefone':
+        playOscTone(ctx, t, 0.16, isReply ? 700 : 840, 'triangle', 0.24 * gainScale);
+        playOscTone(ctx, t + 0.12, 0.20, isReply ? 920 : 1120, 'sine', 0.26 * gainScale);
+        break;
+      case 'cristal':
+        playOscTone(ctx, t, 0.24, isReply ? 1318.51 : 1567.98, 'sine', 0.22 * gainScale);
+        playOscTone(ctx, t + 0.10, 0.38, isReply ? 1975.53 : 2093.0, 'sine', 0.24 * gainScale);
+        break;
+      case 'turbo':
+        playOscTone(ctx, t, 0.13, isReply ? 660 : 880, 'square', 0.14 * gainScale);
+        playOscTone(ctx, t + 0.11, 0.18, isReply ? 987.77 : 1318.51, 'square', 0.16 * gainScale);
+        break;
+      case 'melodia':
+        playOscTone(ctx, t, 0.18, isReply ? 659.25 : 783.99, 'triangle', 0.26 * gainScale);
+        playOscTone(ctx, t + 0.10, 0.28, isReply ? 987.77 : 1174.66, 'sine', 0.28 * gainScale);
+        break;
+      case 'digital':
+        playOscTone(ctx, t, 0.10, isReply ? 587.33 : 739.99, 'square', 0.14 * gainScale);
+        playOscTone(ctx, t + 0.09, 0.16, isReply ? 880.0 : 1174.66, 'triangle', 0.22 * gainScale);
+        break;
+      case 'campainha':
+      default:
+        if (isReply) {
+          playOscTone(ctx, t, 0.14, 523.25, 'triangle', 0.22, 544);
+          playOscTone(ctx, t + 0.09, 0.18, 698.46, 'triangle', 0.26, 726);
+        } else {
+          playOscTone(ctx, t, 0.26, 659.25, 'sine', 0.28, 783.99);
+          playOscTone(ctx, t + 0.12, 0.42, 987.77, 'sine', 0.30);
+        }
+        break;
+    }
+  }
+
+  /**
+   * Plays a single preview of a specific sound profile (or the active one)
+   * so the user can hear the exact ringtone immediately on desktop or mobile.
+   */
+  public playPreview(profileId?: SoundProfileId) {
+    const targetProfile = profileId && SOUND_PROFILE_IDS.has(profileId) ? profileId : this.activeProfileId;
+
+    if (this.isMobile()) {
+      const url = this.getLoopWavUrl(targetProfile);
+      if (url && typeof Audio !== 'undefined') {
+        try {
+          const previewEl = new Audio(url);
+          previewEl.loop = false;
+          previewEl.volume = 1.0;
+          previewEl.play().catch(() => {});
+        } catch (e) {}
+      }
+    }
+
     try {
       const ctx = this.ensureContext();
       if (!ctx) return;
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime); // A5
-      osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.15); // E6
-
-      gain.gain.setValueAtTime(0, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.28, ctx.currentTime + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start();
-      osc.stop(ctx.currentTime + 0.35);
+      this.synthesizeRingPulse(ctx, targetProfile);
     } catch (e) {
-      console.warn("Test beep blocked or failed:", e);
+      console.warn('Preview sound failed:', e);
     }
+
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate(getProfileVibratePattern(targetProfile).slice(0, 3));
+      }
+    } catch (e) {}
+  }
+
+  /**
+   * Plays a single alert chime matching the active store sound profile.
+   */
+  public playTestBeep() {
+    if (this.isMuted) return;
+    this.playPreview(this.activeProfileId);
   }
 
   /**
@@ -328,120 +734,23 @@ class CRMAlarm {
       const ctx = this.ensureContext();
       if (!ctx) return;
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-
-      const t = ctx.currentTime;
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc1.type = 'sine';
-      osc2.type = 'triangle';
-
-      osc1.frequency.setValueAtTime(587.33, t); // D5
-      osc1.frequency.setValueAtTime(880.00, t + 0.1); // A5
-
-      osc2.frequency.setValueAtTime(1174.66, t + 0.1); // D6
-
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(0.3, t + 0.03);
-      gain.gain.setValueAtTime(0.25, t + 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-
-      osc1.connect(gain);
-      osc2.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc1.start(t);
-      osc2.start(t + 0.1);
-      osc1.stop(t + 0.45);
-      osc2.stop(t + 0.45);
+      this.synthesizeShortChime(ctx, this.activeProfileId, false);
     } catch (e) {
-      console.warn("Chime failed:", e);
+      console.warn('Chime failed:', e);
     }
   }
 
   private triggerRingPulse() {
     if (this.isMuted || !this.isPlaying) return;
-
     try {
       const currentCtx = this.ensureContext();
       if (!currentCtx) return;
       if (currentCtx.state === 'suspended') {
         currentCtx.resume().catch(() => {});
       }
-
-      const t = currentCtx.currentTime;
-
-      // Note 1: E5 (659Hz) + B5 (988Hz)
-      const osc1 = currentCtx.createOscillator();
-      const osc2 = currentCtx.createOscillator();
-      const gain1 = currentCtx.createGain();
-
-      osc1.type = 'sine';
-      osc2.type = 'triangle';
-      osc1.frequency.setValueAtTime(659.25, t);
-      osc2.frequency.setValueAtTime(987.77, t);
-
-      gain1.gain.setValueAtTime(0, t);
-      gain1.gain.linearRampToValueAtTime(0.28, t + 0.03);
-      gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-
-      osc1.connect(gain1);
-      osc2.connect(gain1);
-      gain1.connect(currentCtx.destination);
-
-      osc1.start(t);
-      osc2.start(t);
-      osc1.stop(t + 0.35);
-      osc2.stop(t + 0.35);
-
-      // Note 2: G#5 (830Hz) + E6 (1318Hz)
-      const osc3 = currentCtx.createOscillator();
-      const osc4 = currentCtx.createOscillator();
-      const gain2 = currentCtx.createGain();
-
-      osc3.type = 'sine';
-      osc4.type = 'triangle';
-      osc3.frequency.setValueAtTime(830.61, t + 0.16);
-      osc4.frequency.setValueAtTime(1318.51, t + 0.16);
-
-      gain2.gain.setValueAtTime(0, t + 0.16);
-      gain2.gain.linearRampToValueAtTime(0.32, t + 0.19);
-      gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.50);
-
-      osc3.connect(gain2);
-      osc4.connect(gain2);
-      gain2.connect(currentCtx.destination);
-
-      osc3.start(t + 0.16);
-      osc4.start(t + 0.16);
-      osc3.stop(t + 0.55);
-      osc4.stop(t + 0.55);
-
-      // Note 3: B5 (988Hz) + G#6 (1661Hz)
-      const osc5 = currentCtx.createOscillator();
-      const osc6 = currentCtx.createOscillator();
-      const gain3 = currentCtx.createGain();
-
-      osc5.type = 'sine';
-      osc6.type = 'triangle';
-      osc5.frequency.setValueAtTime(987.77, t + 0.32);
-      osc6.frequency.setValueAtTime(1661.22, t + 0.32);
-
-      gain3.gain.setValueAtTime(0, t + 0.32);
-      gain3.gain.linearRampToValueAtTime(0.36, t + 0.35);
-      gain3.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
-
-      osc5.connect(gain3);
-      osc6.connect(gain3);
-      gain3.connect(currentCtx.destination);
-
-      osc5.start(t + 0.32);
-      osc6.start(t + 0.32);
-      osc5.stop(t + 0.90);
-      osc6.stop(t + 0.90);
+      this.synthesizeRingPulse(currentCtx, this.activeProfileId);
     } catch (e) {
-      console.error("Audio Synthesis Ring Error:", e);
+      console.error('Audio Synthesis Ring Error:', e);
     }
   }
 
@@ -471,7 +780,6 @@ class CRMAlarm {
           } catch (e) {}
         })
         .catch(() => {
-          // If blocked by autoplay policy, Web Audio pulse fallback runs immediately
           this.triggerRingPulse();
         });
     }
@@ -494,13 +802,11 @@ class CRMAlarm {
   }
 
   /**
-   * Starts a continuous, looping telephone / calling alert notification.
-   * Rings repeatedly every 1.85 seconds on BOTH desktop and mobile until stopped.
+   * Starts a continuous, looping calling alert notification using the store's sound profile.
    */
   public start() {
     if (this.isMuted) return;
     if (this.isPlaying) {
-      // Ensure mobile loop stays alive if OS paused it
       if (this.isMobile() && this.htmlLoopAudio && this.htmlLoopAudio.paused) {
         this.tryStartMobileHtmlLoop();
       }
@@ -512,7 +818,6 @@ class CRMAlarm {
       this.ensureContext();
 
       if (this.isMobile()) {
-        // Play BOTH native HTML5 <audio loop> AND Web Audio API pulse on mobile for maximum reliability
         this.tryStartMobileHtmlLoop();
         this.triggerRingPulse();
       } else {
@@ -526,7 +831,6 @@ class CRMAlarm {
           if (this.htmlLoopAudio && this.htmlLoopAudio.paused) {
             this.tryStartMobileHtmlLoop();
           }
-          // Backup pulse keeps ringing even if HTML5 loop is interrupted
           if (!this.htmlLoopAudio || this.htmlLoopAudio.paused) {
             this.triggerRingPulse();
           }
@@ -535,14 +839,14 @@ class CRMAlarm {
         }
       }, 1850);
     } catch (err) {
-      console.error("Could not trigger call sound synthesis:", err);
+      console.error('Could not trigger call sound synthesis:', err);
     }
 
-    // Trigger recurring phone vibration on mobile like a real phone call
+    const pattern = getProfileVibratePattern(this.activeProfileId);
     const triggerPhoneVibrate = () => {
       try {
         if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate([450, 200, 450, 200, 700]);
+          navigator.vibrate(pattern);
         }
       } catch (e) {}
     };
@@ -551,9 +855,6 @@ class CRMAlarm {
     this.vibrateIntervalId = setInterval(triggerPhoneVibrate, 1900);
   }
 
-  /**
-   * Explicitly unlocks audio (Web Audio + HTML5 loop + HTML5 short) upon user touch
-   */
   public unlock() {
     if (this.unlockInFlight) return;
     this.unlockInFlight = true;
@@ -562,7 +863,8 @@ class CRMAlarm {
       const ctx = this.ensureContext();
       if (ctx) {
         if (ctx.state === 'suspended') {
-          ctx.resume()
+          ctx
+            .resume()
             .then(() => {
               this.audioCtxUnlocked = ctx.state === 'running';
               this.notifyUnlockListeners();
@@ -633,9 +935,6 @@ class CRMAlarm {
     return this.isAudioReady();
   }
 
-  /**
-   * Instantly terminates all audio loops, vibrations, and stops the alarm.
-   */
   public stop() {
     if (!this.isPlaying && !this.intervalId && !this.vibrateIntervalId && (!this.htmlLoopAudio || this.htmlLoopAudio.paused)) return;
     this.isPlaying = false;
@@ -667,9 +966,6 @@ class CRMAlarm {
     } catch (e) {}
   }
 
-  /**
-   * Pleasant short chime for incoming client message notifications
-   */
   public playMessageNotification() {
     if (this.isMuted) return;
     if (this.isMobile()) {
@@ -681,42 +977,12 @@ class CRMAlarm {
       if (currentCtx.state === 'suspended') {
         currentCtx.resume().catch(() => {});
       }
-      const t = currentCtx.currentTime;
-
-      // Note 1 (E5 - 659.25Hz)
-      const osc1 = currentCtx.createOscillator();
-      const gain1 = currentCtx.createGain();
-      osc1.type = 'sine';
-      osc1.frequency.setValueAtTime(659.25, t);
-      osc1.frequency.exponentialRampToValueAtTime(783.99, t + 0.1);
-      gain1.gain.setValueAtTime(0.01, t);
-      gain1.gain.linearRampToValueAtTime(0.28, t + 0.03);
-      gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-      osc1.connect(gain1);
-      gain1.connect(currentCtx.destination);
-      osc1.start(t);
-      osc1.stop(t + 0.30);
-
-      // Note 2 (B5 - 987.77Hz)
-      const osc2 = currentCtx.createOscillator();
-      const gain2 = currentCtx.createGain();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(987.77, t + 0.12);
-      gain2.gain.setValueAtTime(0.01, t + 0.12);
-      gain2.gain.linearRampToValueAtTime(0.32, t + 0.15);
-      gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-      osc2.connect(gain2);
-      gain2.connect(currentCtx.destination);
-      osc2.start(t + 0.12);
-      osc2.stop(t + 0.58);
+      this.synthesizeShortChime(currentCtx, this.activeProfileId, false);
     } catch (e) {
-      console.warn("Message chime error:", e);
+      console.warn('Message chime error:', e);
     }
   }
 
-  /**
-   * 3-pulse distinctive mobile-friendly alert when client receives audio, video, or download unlock.
-   */
   public playUrgentClientAlert() {
     if (this.isMuted) return;
     this.playMessageNotification();
@@ -736,10 +1002,6 @@ class CRMAlarm {
     } catch (e) {}
   }
 
-  /**
-   * Distinct gentle chat-pop effect for when an active client (already in attendance) sends a reply.
-   * Does NOT loop and sounds completely different from the new-customer queue call alarm.
-   */
   public playClientReplySound() {
     if (this.isMuted) return;
     if (this.isMobile()) {
@@ -751,29 +1013,7 @@ class CRMAlarm {
       if (currentCtx.state === 'suspended') {
         currentCtx.resume().catch(() => {});
       }
-      const t = currentCtx.currentTime;
-
-      const notes = [
-        { freq: 523.25, delay: 0, duration: 0.14, peak: 0.22 },
-        { freq: 698.46, delay: 0.09, duration: 0.18, peak: 0.26 },
-      ];
-
-      notes.forEach(({ freq, delay, duration, peak }) => {
-        const osc = currentCtx.createOscillator();
-        const gain = currentCtx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, t + delay);
-        osc.frequency.exponentialRampToValueAtTime(freq * 1.04, t + delay + duration * 0.6);
-
-        gain.gain.setValueAtTime(0.001, t + delay);
-        gain.gain.linearRampToValueAtTime(peak, t + delay + 0.018);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + delay + duration);
-
-        osc.connect(gain);
-        gain.connect(currentCtx.destination);
-        osc.start(t + delay);
-        osc.stop(t + delay + duration + 0.02);
-      });
+      this.synthesizeShortChime(currentCtx, this.activeProfileId, true);
 
       try {
         if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -781,7 +1021,7 @@ class CRMAlarm {
         }
       } catch (e) {}
     } catch (e) {
-      console.warn("Client reply sound error:", e);
+      console.warn('Client reply sound error:', e);
     }
   }
 }

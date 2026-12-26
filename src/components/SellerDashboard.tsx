@@ -7,7 +7,7 @@ import { useAudioRecorder } from '../lib/useAudioRecorder';
 import AudioMessagePlayer from './AudioMessagePlayer';
 import ResolvedVideoPlayer from './ResolvedVideoPlayer';
 import { Chat, User, Message, ChatStatus, Company, InternalMessage } from '../types';
-import { crmAlarm } from '../lib/audio';
+import { crmAlarm, SOUND_PROFILES, SoundProfileId, getSavedSoundProfileForCompany } from '../lib/audio';
 import { 
   MessageSquare, User as UserIcon, Send, LogOut, Phone, ShieldClose, 
   Volume2, VolumeX, Sparkles, Copy, Check, CheckSquare,
@@ -108,6 +108,28 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     crmAlarm.setMuted(isMuted);
     return isMuted;
   });
+
+  const soundCompanyKey = company?.slug || companyId;
+  const [selectedSoundProfile, setSelectedSoundProfile] = useState<SoundProfileId>(() =>
+    getSavedSoundProfileForCompany(soundCompanyKey)
+  );
+  const [isSoundPickerOpen, setIsSoundPickerOpen] = useState(false);
+
+  useEffect(() => {
+    const resolved = crmAlarm.setCompanyContext(soundCompanyKey);
+    setSelectedSoundProfile(resolved);
+  }, [soundCompanyKey]);
+
+  const handleSelectSoundProfile = (profileId: SoundProfileId) => {
+    setSelectedSoundProfile(profileId);
+    crmAlarm.setSoundProfile(profileId, soundCompanyKey);
+    crmAlarm.unlock();
+    crmAlarm.playPreview(profileId);
+    markMobileSoundActivated();
+  };
+
+  const activeSoundMeta =
+    SOUND_PROFILES.find((p) => p.id === selectedSoundProfile) || SOUND_PROFILES[0];
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
@@ -1390,6 +1412,17 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
             )}
           </button>
 
+          {/* Per-store Ringtone Selector */}
+          <button
+            type="button"
+            onClick={() => setIsSoundPickerOpen(true)}
+            className="text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-indigo-300 whitespace-nowrap"
+            title="Escolher efeito sonoro exclusivo desta loja"
+          >
+            <Music className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
+            <span>Toque: {activeSoundMeta.name}</span>
+          </button>
+
           {/* Audio Alarm Status Alert */}
           {alarmIsSounding && !soundMuted && (
             <div className="bg-amber-500/15 border border-amber-500/20 text-amber-500 text-xs px-3.5 py-1.5 rounded-xl flex items-center gap-2 animate-bounce">
@@ -2366,6 +2399,90 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
               targetSellerId={internalChatTargetChannel}
               onClose={() => setIsInternalChatOpen(false)}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Escolha de Efeito Sonoro / Toque por Loja */}
+      {isSoundPickerOpen && (
+        <div
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setIsSoundPickerOpen(false)}
+        >
+          <div
+            className="relative max-w-md w-full bg-slate-900 border border-slate-700/80 rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-black text-white flex items-center gap-2">
+                  <Music className="w-4 h-4 text-indigo-400" />
+                  <span>Som desta loja</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {company?.name || 'Esta loja'} — salvo só para ela neste aparelho.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSoundPickerOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2 max-h-[65vh] overflow-y-auto">
+              {SOUND_PROFILES.map((profile) => {
+                const isSelected = selectedSoundProfile === profile.id;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    onClick={() => handleSelectSoundProfile(profile.id)}
+                    className={`w-full text-left px-3.5 py-3 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                      isSelected
+                        ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm shadow-indigo-500/20'
+                        : 'bg-slate-800/60 border-slate-700/60 text-slate-200 hover:bg-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          isSelected ? 'bg-indigo-500 text-white' : 'bg-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {isSelected ? <Check className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{profile.name}</p>
+                        <p className="text-[11px] text-slate-400 truncate">{profile.description}</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0 ${
+                        isSelected
+                          ? 'bg-indigo-500/30 text-indigo-200'
+                          : 'bg-slate-700/80 text-slate-300'
+                      }`}
+                    >
+                      Ouvir
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsSoundPickerOpen(false)}
+                className="text-xs font-bold px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer"
+              >
+                Pronto
+              </button>
+            </div>
           </div>
         </div>
       )}
