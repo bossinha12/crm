@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatMessageDateTime } from '../lib/formatters';
 import { sendPwaPushNotification } from '../lib/notifications';
+import { saveDailySession } from '../lib/session';
 import { isBossaStudioCompany, saveStudioDelivery, unlockStudioDownload, deleteStudioDelivery, cleanupStudioDeliveries, downloadMediaFile } from '../lib/studioService';
 import InternalTeamChat from './InternalTeamChat';
 
@@ -114,6 +115,15 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     }
     return 'default';
   });
+
+  const [audioReady, setAudioReady] = useState<boolean>(() => crmAlarm.isAudioReady());
+
+  useEffect(() => {
+    setAudioReady(crmAlarm.isAudioReady());
+    return crmAlarm.subscribeUnlock((ready) => {
+      setAudioReady(ready);
+    });
+  }, []);
 
   const requestSellerNotifPermission = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -335,28 +345,66 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     };
   }, [companyId, sellerUser.id]);
 
-  // Insistent mobile notification & alarm loop while any NEW client is waiting in queue
+  // Insistent mobile notification & audio alarm loop while any NEW client is waiting in queue
   useEffect(() => {
-    const waitingChats = chats.filter((c) => c.status === ChatStatus.NEW);
-    if (waitingChats.length === 0 || soundMuted) return;
+    if (soundMuted) return;
 
+    let alertTick = 0;
     const interval = window.setInterval(() => {
       if (crmAlarm.getMuted()) return;
+      const waitingChats = chatsRef.current.filter((c) => c.status === ChatStatus.NEW);
+      if (waitingChats.length === 0) return;
+
       crmAlarm.start();
+      crmAlarm.resumeIfPlaying();
+
       const firstWaiting = waitingChats[0];
       const storeName = company?.name || 'Sua Loja';
+      alertTick++;
       sendPwaPushNotification(`📞 CHAMANDO: ${firstWaiting?.clientName || 'Novo Cliente'}`, {
         body: `${waitingChats.length > 1 ? `${waitingChats.length} clientes aguardando` : `${firstWaiting?.clientName || 'Cliente'} aguarda atendimento`} em ${storeName}! Toque para atender agora.`,
-        tag: 'atendepro-seller-alert',
+        tag: `atendepro-seller-alert-${alertTick % 2}`,
         renotify: true,
+        silent: false,
         requireInteraction: true,
         vibrate: [500, 200, 500, 200, 800],
         companyLogo: company?.logoUrl || undefined
       });
-    }, 7000);
+    }, 6500);
 
-    return () => window.clearInterval(interval);
-  }, [chats, soundMuted, company?.name, company?.logoUrl]);
+    const onVisibilityOrSwMessage = () => {
+      if (document.visibilityState === 'visible' && !crmAlarm.getMuted()) {
+        const waitingChats = chatsRef.current.filter((c) => c.status === ChatStatus.NEW);
+        if (waitingChats.length > 0) {
+          crmAlarm.start();
+          crmAlarm.resumeIfPlaying();
+        }
+      }
+    };
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NOTIFICATION_CLICKED') {
+        crmAlarm.unlock();
+        const waitingChats = chatsRef.current.filter((c) => c.status === ChatStatus.NEW);
+        if (waitingChats.length > 0 && !crmAlarm.getMuted()) {
+          crmAlarm.start();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrSwMessage);
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityOrSwMessage);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
+  }, [soundMuted, company?.name, company?.logoUrl]);
 
   // Automatically fetch remote avatar from Firestore on boot to guarantee persistence
   useEffect(() => {
@@ -675,9 +723,9 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
       localStorage.setItem(avatarStorageKey, uploadedUrl);
       localStorage.setItem(avatarNameKey, uploadedUrl);
 
-      // Update current user session
+      // Update current user session preserving today's date stamp
       const updatedUser: User = { ...sellerUser, avatarUrl: uploadedUrl };
-      localStorage.setItem(`crm_current_user_${companyId}`, JSON.stringify(updatedUser));
+      saveDailySession([companyId], updatedUser);
       onUpdateUser?.(updatedUser);
 
       // 3. Update localStorage users list for this company only
@@ -1393,6 +1441,38 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
           </button>
         </div>
       </div>
+
+      {/* One-Tap Mobile Audio Unlock Prompt (only shown on mobile while sound channel is still locked) */}
+      {crmAlarm.isMobile() && !soundMuted && !audioReady && (
+        <button
+          type="button"
+          onClick={() => {
+            crmAlarm.unlock();
+            crmAlarm.playTestBeep();
+            crmAlarm.requestScreenWakeLock().catch(() => {});
+            setAudioReady(true);
+            if (claimableChats.length > 0) {
+              crmAlarm.start();
+            }
+          }}
+          className="w-full bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-slate-950 rounded-2xl p-3.5 px-4 flex items-center justify-between gap-3 shadow-lg shadow-amber-500/25 border-2 border-amber-300 cursor-pointer transition-all"
+        >
+          <div className="flex items-center gap-3 text-left">
+            <div className="w-10 h-10 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
+              <Volume2 className="w-5 h-5 text-slate-950 animate-bounce" />
+            </div>
+            <div>
+              <p className="text-sm font-black leading-tight">Toque para ativar o som no celular</p>
+              <p className="text-[11px] font-semibold text-slate-900/80 mt-0.5">
+                Necessário 1 toque após abrir o app para a campainha tocar em loop quando chamarem.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-black bg-slate-950 text-white px-3 py-1.5 rounded-xl shrink-0">
+            Ativar
+          </span>
+        </button>
+      )}
 
       {/* Avatar upload success notification */}
       {avatarSuccessMsg && (

@@ -3,6 +3,8 @@ import { collection, getDocs, doc, setDoc, onSnapshot, getDoc } from 'firebase/f
 import { db, sanitizeFirestoreData } from '../lib/firebase';
 import { User, Company } from '../types';
 import { getOrCreateDeviceId, getDeviceDescription } from '../lib/deviceId';
+import { crmAlarm } from '../lib/audio';
+import { saveDailySession } from '../lib/session';
 import { LogIn, ShieldAlert, Sparkles, Smartphone, CheckCircle, Lock, User as UserIcon } from 'lucide-react';
 
 interface SellerLoginScreenProps {
@@ -69,6 +71,7 @@ export default function SellerLoginScreen({
 
   const handleSellerLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    crmAlarm.unlock();
     const inputName = sellerName.trim();
     if (!inputName) {
       setError('Por favor, digite seu nome de vendedor.');
@@ -181,8 +184,8 @@ export default function SellerLoginScreen({
         localStorage.setItem(`crm_seller_avatar_${companyId}_${targetSeller.name.trim().toLowerCase()}`, targetSeller.avatarUrl);
       }
 
-      // Save user session in localStorage strictly for this company
-      localStorage.setItem(`crm_current_user_${companyId}`, JSON.stringify(targetSeller));
+      // Save user session in localStorage strictly for this company until 00:00
+      saveDailySession([companyId], targetSeller);
 
       // INSTANT Login success!
       onLoginSuccess(targetSeller);

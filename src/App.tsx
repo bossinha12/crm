@@ -15,6 +15,14 @@ import {
   Compass, Headphones, ShieldAlert, Sparkles, LogIn, ChevronRight, HelpCircle, ShieldCheck, Settings2 
 } from 'lucide-react';
 import { updateDynamicManifestAndIcons } from './lib/dynamicPwa';
+import {
+  clearDailySession,
+  getLocalDateKey,
+  getMsUntilNextMidnight,
+  isSessionDateValid,
+  loadDailySession,
+  saveDailySession
+} from './lib/session';
 
 // Helper to check exact ID, slug, or exact normalized name match
 function matchesCompanyStrict(c: Company | null | undefined, target: string): boolean {
@@ -145,7 +153,8 @@ export default function App() {
 
   const previousCompanyParamRef = useRef(getCompanyIdentifierFromUrl().toLowerCase());
 
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
+  const initialSessionRef = useRef<{ user: User; sessionDate: string } | null | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
     // Clear leaking global sessions and legacy shared seller lists from older versions
     try {
       localStorage.removeItem('crm_current_user');
@@ -154,47 +163,56 @@ export default function App() {
     } catch (e) {}
 
     const params = new URLSearchParams(window.location.search);
-    const viewParam = params.get('view');
-    const roleParam = (params.get('role') || params.get('tipo') || '').toLowerCase();
-    const isLoginLink = 
-      viewParam === 'vendedor' || 
-      viewParam === 'seller' || 
-      viewParam === 'login' || 
-      viewParam === 'gerente' || 
-      viewParam === 'dono' || 
-      viewParam === 'owner' || 
-      roleParam === 'gerente' || 
-      roleParam === 'dono' || 
-      roleParam === 'admin';
+    const forceLogin = params.get('forcelogin') === 'true';
 
-    // If entering directly through a login link, always present login screen (no auto-resume)
-    if (isLoginLink && params.get('autologin') !== 'true') {
-      return null;
-    }
+    if (forceLogin) {
+      initialSessionRef.current = null;
+    } else {
+      const activeId = getCompanyIdentifierFromUrl().toLowerCase();
+      const candidateKeys = [activeId, `company_${activeId}`, companyId];
+      if (company?.id) candidateKeys.push(company.id);
+      if (company?.slug) candidateKeys.push(company.slug.toLowerCase());
 
-    const activeId = getCompanyIdentifierFromUrl().toLowerCase();
-    const saved = localStorage.getItem(`crm_current_user_${activeId}`) || 
-                  localStorage.getItem(`crm_current_user_company_${activeId}`);
-    if (saved) {
-      try {
-        const parsed: User = JSON.parse(saved);
-        if (parsed && !parsed.avatarUrl) {
-          const savedAvatar = localStorage.getItem(`crm_seller_avatar_${activeId}_${parsed.id}`) || 
-                              localStorage.getItem(`crm_seller_avatar_company_${activeId}_${parsed.id}`) ||
-                              localStorage.getItem(`crm_seller_avatar_${activeId}_${parsed.name.trim().toLowerCase()}`);
-          if (savedAvatar) {
-            parsed.avatarUrl = savedAvatar;
-          }
+      const restored = loadDailySession(candidateKeys);
+      if (restored && !restored.user.avatarUrl) {
+        const savedAvatar =
+          localStorage.getItem(`crm_seller_avatar_${activeId}_${restored.user.id}`) ||
+          localStorage.getItem(`crm_seller_avatar_company_${activeId}_${restored.user.id}`) ||
+          localStorage.getItem(`crm_seller_avatar_${activeId}_${restored.user.name.trim().toLowerCase()}`);
+        if (savedAvatar) {
+          restored.user.avatarUrl = savedAvatar;
         }
-        return parsed;
-      } catch (e) {
-        console.error("Erro ao recuperar sessão:", e);
       }
+      initialSessionRef.current = restored;
     }
-    return null;
-  });
+  }
 
-  // Watch for session changes to persist/remove from localStorage strictly for this company
+  const sessionDateRef = useRef<string | null>(initialSessionRef.current?.sessionDate || null);
+  const explicitLogoutRef = useRef(false);
+
+  const [currentUser, setCurrentUser] = useState<User | null>(() => initialSessionRef.current?.user || null);
+
+  const handleLoginSuccess = (user: User) => {
+    const today = getLocalDateKey();
+    const rawTarget = getCompanyIdentifierFromUrl().toLowerCase();
+    explicitLogoutRef.current = false;
+    sessionDateRef.current = today;
+    saveDailySession([companyId, rawTarget, `company_${rawTarget}`], user, today);
+    setCurrentUser(user);
+  };
+
+  const handleLogout = (redirectParams?: Record<string, string | null>, targetView?: 'home' | 'client' | 'vendedor' | 'gerente' | 'master_login') => {
+    const rawTarget = getCompanyIdentifierFromUrl().toLowerCase();
+    explicitLogoutRef.current = true;
+    sessionDateRef.current = null;
+    clearDailySession([companyId, rawTarget, `company_${rawTarget}`]);
+    setCurrentUser(null);
+    if (redirectParams) {
+      navigate(redirectParams, targetView);
+    }
+  };
+
+  // Watch for session changes to persist strictly for this company until 00:00
   useEffect(() => {
     const rawTarget = getCompanyIdentifierFromUrl().toLowerCase();
     try {
@@ -204,19 +222,54 @@ export default function App() {
     } catch (e) {}
 
     if (currentUser) {
-      localStorage.setItem(`crm_current_user_${companyId}`, JSON.stringify(currentUser));
-      localStorage.setItem(`crm_current_user_${rawTarget}`, JSON.stringify(currentUser));
-      localStorage.setItem(`crm_current_user_company_${rawTarget}`, JSON.stringify(currentUser));
+      const dateKey = sessionDateRef.current && isSessionDateValid(sessionDateRef.current)
+        ? sessionDateRef.current
+        : getLocalDateKey();
+      sessionDateRef.current = dateKey;
+      saveDailySession([companyId, rawTarget, `company_${rawTarget}`], currentUser, dateKey);
       if (currentUser.avatarUrl) {
         localStorage.setItem(`crm_seller_avatar_${companyId}_${currentUser.id}`, currentUser.avatarUrl);
         localStorage.setItem(`crm_seller_avatar_${rawTarget}_${currentUser.id}`, currentUser.avatarUrl);
         localStorage.setItem(`crm_seller_avatar_${companyId}_${currentUser.name.trim().toLowerCase()}`, currentUser.avatarUrl);
       }
-    } else {
-      localStorage.removeItem(`crm_current_user_${companyId}`);
-      localStorage.removeItem(`crm_current_user_${rawTarget}`);
-      localStorage.removeItem(`crm_current_user_company_${rawTarget}`);
+    } else if (explicitLogoutRef.current) {
+      clearDailySession([companyId, rawTarget, `company_${rawTarget}`]);
     }
+  }, [currentUser, companyId]);
+
+  // Automatically expire the logged-in session strictly at 00:00 (midnight) every day
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const expireIfNewDay = () => {
+      if (!isSessionDateValid(sessionDateRef.current)) {
+        const rawTarget = getCompanyIdentifierFromUrl().toLowerCase();
+        explicitLogoutRef.current = true;
+        sessionDateRef.current = null;
+        clearDailySession([companyId, rawTarget, `company_${rawTarget}`]);
+        setCurrentUser(null);
+      }
+    };
+
+    const msUntilMidnight = getMsUntilNextMidnight();
+    const midnightTimer = window.setTimeout(expireIfNewDay, msUntilMidnight);
+    const intervalCheck = window.setInterval(expireIfNewDay, 60000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        expireIfNewDay();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
+    return () => {
+      window.clearTimeout(midnightTimer);
+      window.clearInterval(intervalCheck);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+    };
   }, [currentUser, companyId]);
 
   // Real-time synchronization of currentUser with Firestore (avatar and profile updates)
@@ -299,17 +352,26 @@ export default function App() {
 
       const targetIdentifier = (customCompany ? customCompany.trim() : 'atendepro_default').toLowerCase();
 
-      // Only reset currentUser if the company parameter in the URL ACTUALLY changed
+      // Only switch session if the company parameter in the URL ACTUALLY changed
       if (previousCompanyParamRef.current !== targetIdentifier) {
         previousCompanyParamRef.current = targetIdentifier;
-        setCurrentUser(null);
+        explicitLogoutRef.current = false;
 
         const matched = findMatchingCompany(allCompaniesList, targetIdentifier);
+        const nextCompId = matched ? matched.id : targetIdentifier;
         if (matched) {
           setCompany(matched);
           setCompanyId(matched.id);
         } else {
           setCompanyId(targetIdentifier);
+        }
+        const restored = loadDailySession([nextCompId, targetIdentifier, `company_${targetIdentifier}`]);
+        if (restored) {
+          sessionDateRef.current = restored.sessionDate;
+          setCurrentUser(restored.user);
+        } else {
+          sessionDateRef.current = null;
+          setCurrentUser(null);
         }
       }
 
@@ -640,8 +702,7 @@ export default function App() {
               company={company}
               adminUser={currentUser} 
               onLogout={() => {
-                setCurrentUser(null);
-                navigate({ view: 'gerente' }, companyId === 'atendepro_default' ? 'master_login' : 'gerente');
+                handleLogout({ view: 'gerente' }, companyId === 'atendepro_default' ? 'master_login' : 'gerente');
               }} 
             />
           ) : (
@@ -650,8 +711,7 @@ export default function App() {
               company={company}
               sellerUser={currentUser} 
               onLogout={() => {
-                setCurrentUser(null);
-                navigate({ view: 'vendedor' }, companyId === 'atendepro_default' ? 'master_login' : 'vendedor');
+                handleLogout({ view: 'vendedor' }, companyId === 'atendepro_default' ? 'master_login' : 'vendedor');
               }} 
               onUpdateUser={(updated) => setCurrentUser(updated)}
             />
@@ -668,7 +728,7 @@ export default function App() {
         <MasterLoginScreen
           companyId={companyId}
           company={company}
-          onLoginSuccess={(user) => setCurrentUser(user)}
+          onLoginSuccess={handleLoginSuccess}
           onOpenSuperAdmin={() => {
             window.history.pushState({}, '', '?view=superadmin');
             setIsSuperAdminView(true);
@@ -730,7 +790,7 @@ export default function App() {
         <SellerLoginScreen
           companyId={companyId}
           company={company}
-          onLoginSuccess={(user) => setCurrentUser(user)}
+          onLoginSuccess={handleLoginSuccess}
           onSwitchToOwnerLogin={() => {
             navigate({ view: 'gerente' }, 'gerente');
           }}
@@ -766,7 +826,7 @@ export default function App() {
         <LoginScreen 
           companyId={companyId} 
           company={company}
-          onLoginSuccess={(user) => setCurrentUser(user)}
+          onLoginSuccess={handleLoginSuccess}
           onSwitchToSellerLogin={() => {
             navigate({ view: 'vendedor' }, 'vendedor');
           }}
