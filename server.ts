@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import { createClient } from '@libsql/client';
 import dotenv from 'dotenv';
 import path from 'path';
+import fs from 'fs';
 
 dotenv.config();
 
@@ -478,6 +479,50 @@ app.post('/api/studio/cleanup', async (req, res) => {
   }
 });
 
+function buildManifestLinkTag(reqUrl: string): string {
+  try {
+    const urlObj = new URL(reqUrl || '/', 'http://localhost');
+    const pathMatch = urlObj.pathname.match(/^\/app\/([a-zA-Z0-9_-]+)(?:\/([a-zA-Z0-9_-]+))?\/?$/);
+    const p = urlObj.searchParams;
+    const rawEmp =
+      (pathMatch && pathMatch[1]) ||
+      p.get('empresa') ||
+      p.get('company') ||
+      p.get('e') ||
+      p.get('c') ||
+      p.get('slug') ||
+      '';
+    const emp = rawEmp.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64);
+    const rawView = (
+      (pathMatch && pathMatch[2]) ||
+      p.get('view') ||
+      p.get('role') ||
+      p.get('tipo') ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const view =
+      rawView === 'seller' || rawView === 'login'
+        ? 'vendedor'
+        : rawView === 'dono' || rawView === 'owner' || rawView === 'admin'
+        ? 'gerente'
+        : rawView === 'vendedor' || rawView === 'gerente' || rawView === 'portal' || rawView === 'client' || rawView === 'superadmin'
+        ? rawView
+        : emp
+        ? 'client'
+        : '';
+
+    if (emp || view) {
+      const mp = new URLSearchParams();
+      if (emp) mp.set('empresa', emp);
+      if (view) mp.set('view', view);
+      return `<link rel="manifest" href="/api/manifest?${mp.toString()}" id="pwa-manifest-link" />`;
+    }
+  } catch (e) {}
+  return `<link rel="manifest" href="/manifest.json" id="pwa-manifest-link" />`;
+}
+
 // Start Express with Vite middlewares in Dev
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
@@ -487,9 +532,18 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+    const distDir = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.resolve(distDir, 'index.html');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      try {
+        const rawHtml = fs.readFileSync(indexHtmlPath, 'utf-8');
+        const injected = rawHtml.replace('<!--PWA_MANIFEST_LINK-->', buildManifestLinkTag(req.originalUrl));
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(injected);
+      } catch (e) {
+        return res.sendFile(indexHtmlPath);
+      }
     });
   }
 

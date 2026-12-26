@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="/manifest.json" id="pwa-manifest-link" />
+    <!--PWA_MANIFEST_LINK-->
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <script>
       (function () {
@@ -39,12 +39,25 @@
             }
           }
 
+          var manifestHref = '/manifest.json';
           if (emp || v) {
             var mp = new URLSearchParams();
             if (emp) mp.set('empresa', emp);
             if (v) mp.set('view', v);
-            var el = document.getElementById('pwa-manifest-link');
-            if (el) el.setAttribute('href', '/api/manifest?' + mp.toString());
+            manifestHref = '/api/manifest?' + mp.toString();
+          }
+
+          var existing = document.getElementById('pwa-manifest-link');
+          if (existing) {
+            if (existing.getAttribute('href') !== manifestHref) {
+              existing.setAttribute('href', manifestHref);
+            }
+          } else {
+            var link = document.createElement('link');
+            link.id = 'pwa-manifest-link';
+            link.rel = 'manifest';
+            link.href = manifestHref;
+            document.head.appendChild(link);
           }
         } catch (e) {}
       })();

@@ -36,19 +36,31 @@ function inferImageMimeType(url) {
 }
 
 export default function handler(req, res) {
-  const query = req.query || {};
-  const rawEmpresa = query.empresa || query.company || query.e || query.c || query.slug || '';
-  const empresa = sanitizeSlug(rawEmpresa);
-  const view = sanitizeView(query.view || query.role || query.tipo, Boolean(empresa));
+  let parsedSearch = new URLSearchParams();
+  try {
+    parsedSearch = new URL(req.url || '/', 'http://localhost').searchParams;
+  } catch (e) {}
 
-  const rawName = String(query.name || '').trim().slice(0, 60);
+  const query = req.query || {};
+  const getParam = (key) => {
+    const val = query[key];
+    if (Array.isArray(val)) return val[0] || '';
+    if (val !== undefined && val !== null) return String(val);
+    return parsedSearch.get(key) || '';
+  };
+
+  const rawEmpresa = getParam('empresa') || getParam('company') || getParam('e') || getParam('c') || getParam('slug');
+  const empresa = sanitizeSlug(rawEmpresa);
+  const view = sanitizeView(getParam('view') || getParam('role') || getParam('tipo'), Boolean(empresa));
+
+  const rawName = getParam('name').trim().slice(0, 60);
   const companyName = rawName || formatNameFromSlug(empresa);
   const shortName = companyName.length > 12 ? companyName.slice(0, 12).trim() : companyName;
 
-  const rawColor = String(query.color || '').trim();
+  const rawColor = getParam('color').trim();
   const themeColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#4f46e5';
 
-  const rawLogo = String(query.logo || '').trim();
+  const rawLogo = getParam('logo').trim();
   const isValidLogo =
     (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) &&
     !rawLogo.includes('8CdttXNK');
