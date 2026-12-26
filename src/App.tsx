@@ -102,15 +102,37 @@ function findMatchingCompany(list: Company[], target: string): Company | undefin
 }
 
 export default function App() {
-  // Parse company and view from URL query parameters
-  const getCompanyIdentifierFromUrl = (): string => {
+  // Parse company and view from either path-based (/app/:empresa/:view/) or legacy query parameters
+  const parseLocationCompanyAndView = () => {
+    const pathMatch = window.location.pathname.match(/^\/app\/([a-zA-Z0-9_-]+)(?:\/([a-zA-Z0-9_-]+))?\/?$/);
     const params = new URLSearchParams(window.location.search);
-    const custom = params.get('empresa') || 
-                   params.get('company') || 
-                   params.get('e') || 
-                   params.get('c') || 
-                   params.get('slug');
-    return custom ? custom.trim() : 'atendepro_default';
+    const rawCompany =
+      (pathMatch && pathMatch[1]) ||
+      params.get('empresa') ||
+      params.get('company') ||
+      params.get('e') ||
+      params.get('c') ||
+      params.get('slug') ||
+      '';
+    const rawView = (
+      (pathMatch && pathMatch[2]) ||
+      params.get('view') ||
+      params.get('role') ||
+      params.get('tipo') ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    return {
+      hasCustomCompany: Boolean(rawCompany.trim()),
+      companySlug: rawCompany.trim() || 'atendepro_default',
+      viewParam: rawView,
+      params,
+    };
+  };
+
+  const getCompanyIdentifierFromUrl = (): string => {
+    return parseLocationCompanyAndView().companySlug;
   };
 
   const [companyId, setCompanyId] = useState<string>(() => {
@@ -292,20 +314,17 @@ export default function App() {
   // Views navigation selection: 'home' | 'client' | 'vendedor' | 'gerente' | 'master_login'
   const isMasterRoot = companyId === 'atendepro_default';
   const [currentView, setCurrentView] = useState<'home' | 'client' | 'vendedor' | 'gerente' | 'master_login'>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const viewParam = params.get('view');
-    const roleParam = (params.get('role') || params.get('tipo') || '').toLowerCase();
-    const customComp = params.get('empresa') || params.get('company') || params.get('slug');
+    const { hasCustomCompany, viewParam } = parseLocationCompanyAndView();
 
     if (viewParam === 'client') return 'client';
-    if (viewParam === 'gerente' || viewParam === 'dono' || viewParam === 'owner' || roleParam === 'gerente' || roleParam === 'dono' || roleParam === 'admin') {
+    if (viewParam === 'gerente' || viewParam === 'dono' || viewParam === 'owner' || viewParam === 'admin') {
       return 'gerente';
     }
     if (viewParam === 'vendedor' || viewParam === 'seller' || viewParam === 'login') {
-      return customComp ? 'vendedor' : 'master_login';
+      return hasCustomCompany ? 'vendedor' : 'master_login';
     }
     if (viewParam === 'portal') return 'home';
-    if (!customComp) return 'master_login';
+    if (!hasCustomCompany) return 'master_login';
     return 'client';
   });
   const [connecting, setConnecting] = useState(true);
@@ -315,7 +334,7 @@ export default function App() {
     paramsToSet: Record<string, string | null>, 
     targetView?: 'home' | 'client' | 'vendedor' | 'gerente' | 'master_login'
   ) => {
-    const params = new URLSearchParams(window.location.search);
+    const { hasCustomCompany, companySlug, params } = parseLocationCompanyAndView();
     Object.entries(paramsToSet).forEach(([k, v]) => {
       if (v === null) {
         params.delete(k);
@@ -323,8 +342,33 @@ export default function App() {
         params.set(k, v);
       }
     });
+
+    const requestedView = (params.get('view') || targetView || '').toLowerCase();
+    const cleanView =
+      requestedView === 'seller' || requestedView === 'login'
+        ? 'vendedor'
+        : requestedView === 'dono' || requestedView === 'owner' || requestedView === 'admin'
+        ? 'gerente'
+        : requestedView === 'home'
+        ? 'portal'
+        : requestedView;
+
+    let nextPath = window.location.pathname;
+    if (hasCustomCompany && cleanView && cleanView !== 'master_login' && cleanView !== 'superadmin') {
+      const slug = companySlug.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      nextPath = `/app/${slug}/${cleanView}/`;
+      params.delete('empresa');
+      params.delete('company');
+      params.delete('e');
+      params.delete('c');
+      params.delete('slug');
+      params.delete('view');
+      params.delete('role');
+      params.delete('tipo');
+    }
+
     const newSearch = params.toString() ? `?${params.toString()}` : '';
-    const newUrl = `${window.location.pathname}${newSearch}${window.location.hash}`;
+    const newUrl = `${nextPath}${newSearch}${window.location.hash}`;
     window.history.pushState({}, '', newUrl);
 
     if (targetView) {
@@ -332,25 +376,17 @@ export default function App() {
     }
   };
 
-  // Parse direct access via URL Query Parameters and Hash Navigation (popstate / hashchange)
+  // Parse direct access via Path (/app/:empresa/:view/), Query Parameters, and Hash Navigation
   useEffect(() => {
     const handleUrlChange = () => {
-      const params = new URLSearchParams(window.location.search);
+      const { hasCustomCompany, companySlug, viewParam, params } = parseLocationCompanyAndView();
       const hash = window.location.hash.toLowerCase();
-      const viewParam = params.get('view');
-      const roleParam = (params.get('role') || params.get('tipo') || '').toLowerCase();
       const isSuper = params.get('superadmin') === 'true' || 
                       params.get('admin') === 'super' || 
                       viewParam === 'superadmin' || 
                       hash.includes('superadmin');
-      
-      const customCompany = params.get('empresa') || 
-                            params.get('company') || 
-                            params.get('e') || 
-                            params.get('c') || 
-                            params.get('slug');
 
-      const targetIdentifier = (customCompany ? customCompany.trim() : 'atendepro_default').toLowerCase();
+      const targetIdentifier = companySlug.toLowerCase();
 
       // Only switch session if the company parameter in the URL ACTUALLY changed
       if (previousCompanyParamRef.current !== targetIdentifier) {
@@ -380,7 +416,7 @@ export default function App() {
         document.title = 'Painel de Licenças | Gestão de Empresas';
       } else {
         setIsSuperAdminView(false);
-        if (viewParam === 'gerente' || viewParam === 'dono' || viewParam === 'owner' || roleParam === 'gerente' || roleParam === 'dono' || roleParam === 'admin') {
+        if (viewParam === 'gerente' || viewParam === 'dono' || viewParam === 'owner' || viewParam === 'admin') {
           setCurrentView('gerente');
         } else if (viewParam === 'vendedor' || viewParam === 'seller' || viewParam === 'login' || hash.includes('login') || hash.includes('vendedor')) {
           setCurrentView(targetIdentifier === 'atendepro_default' ? 'master_login' : 'vendedor');
@@ -389,7 +425,7 @@ export default function App() {
         } else if (viewParam === 'client' || hash.includes('client')) {
           setCurrentView('client');
         } else {
-          if (!customCompany || targetIdentifier === 'atendepro_default') {
+          if (!hasCustomCompany || targetIdentifier === 'atendepro_default') {
             setCurrentView('master_login');
           } else {
             setCurrentView('client');
@@ -624,33 +660,17 @@ export default function App() {
         currentCompanyId={companyId}
         onSelectCompany={(selectedId) => {
           const selectedComp = allCompaniesList.find(c => c.id === selectedId);
-          const slug = selectedComp?.slug || selectedId.replace(/^company_/, '');
+          const slug = (selectedComp?.slug || selectedId.replace(/^company_/, '')).toLowerCase().replace(/[^a-z0-9_-]/g, '');
           setCompanyId(selectedId);
           if (selectedComp) setCompany(selectedComp);
-          const params = new URLSearchParams(window.location.search);
-          if (selectedId === 'atendepro_default') {
-            params.delete('empresa');
-            params.delete('company');
-            params.delete('c');
-            params.delete('slug');
-          } else {
-            params.set('empresa', slug);
-            params.delete('company');
-            params.delete('c');
-            params.delete('slug');
-          }
-          params.delete('view');
-          params.delete('superadmin');
-          const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}`;
+          const newUrl = selectedId === 'atendepro_default' ? '/' : `/app/${slug}/client/`;
           window.history.pushState({}, '', newUrl);
+          setCurrentView(selectedId === 'atendepro_default' ? 'master_login' : 'client');
           setIsSuperAdminView(false);
         }}
         onExitSuperAdmin={() => {
-          const params = new URLSearchParams(window.location.search);
-          params.delete('view');
-          params.delete('superadmin');
-          const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}`;
-          window.history.pushState({}, '', newUrl);
+          window.history.pushState({}, '', '/');
+          setCurrentView('master_login');
           setIsSuperAdminView(false);
         }} 
       />

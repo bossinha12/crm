@@ -55,10 +55,10 @@ export default function handler(req, res) {
   const iconSrc = isValidLogo ? rawLogo : '/icon.svg';
   const iconType = isValidLogo ? inferImageMimeType(rawLogo) : 'image/svg+xml';
 
-  const startParams = new URLSearchParams();
-  if (empresa) startParams.set('empresa', empresa);
-  if (view) startParams.set('view', view);
-  const startUrl = startParams.toString() ? `/?${startParams.toString()}` : '/';
+  const hasDedicatedPath = Boolean(empresa) && view !== 'superadmin';
+  const appPath = hasDedicatedPath
+    ? `/app/${empresa}/${view || 'client'}/`
+    : '/';
 
   const viewLabel =
     view === 'vendedor'
@@ -70,11 +70,11 @@ export default function handler(req, res) {
       : 'Atendimento';
 
   const manifest = {
-    id: startUrl,
+    id: appPath,
     short_name: shortName,
     name: `${companyName} - ${viewLabel}`,
-    start_url: startUrl,
-    scope: '/',
+    start_url: appPath,
+    scope: appPath,
     display: 'standalone',
     background_color: '#0f172a',
     theme_color: themeColor,

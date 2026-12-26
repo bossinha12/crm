@@ -122,10 +122,10 @@ app.get('/api/manifest', (req, res) => {
     ? 'image/webp'
     : 'image/png';
 
-  const startParams = new URLSearchParams();
-  if (empresa) startParams.set('empresa', empresa);
-  if (view) startParams.set('view', view);
-  const startUrl = startParams.toString() ? `/?${startParams.toString()}` : '/';
+  const hasDedicatedPath = Boolean(empresa) && view !== 'superadmin';
+  const appPath = hasDedicatedPath
+    ? `/app/${empresa}/${view || 'client'}/`
+    : '/';
 
   const viewLabel =
     view === 'vendedor'
@@ -139,11 +139,11 @@ app.get('/api/manifest', (req, res) => {
   res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=300');
   return res.status(200).json({
-    id: startUrl,
+    id: appPath,
     short_name: shortName,
     name: `${companyName} - ${viewLabel}`,
-    start_url: startUrl,
-    scope: '/',
+    start_url: appPath,
+    scope: appPath,
     display: 'standalone',
     background_color: '#0f172a',
     theme_color: themeColor,

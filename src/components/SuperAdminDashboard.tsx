@@ -997,9 +997,10 @@ export default function SuperAdminDashboard({
               const slug = comp.slug || comp.id;
               const licenseInfo = getLicenseInfo(comp.license);
 
-              const clientUrl = `${baseUrl}/?empresa=${slug}&view=client`;
-              const loginUrl = `${baseUrl}/?empresa=${slug}&view=vendedor`;
-              const ownerUrl = `${baseUrl}/?empresa=${slug}&view=gerente`;
+              const cleanSlug = String(slug).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+              const clientUrl = `${baseUrl}/app/${cleanSlug}/client/`;
+              const loginUrl = `${baseUrl}/app/${cleanSlug}/vendedor/`;
+              const ownerUrl = `${baseUrl}/app/${cleanSlug}/gerente/`;
 
               return (
                 <div 

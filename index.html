@@ -12,14 +12,37 @@
     <script>
       (function () {
         try {
+          var pathMatch = window.location.pathname.match(/^\/app\/([a-zA-Z0-9_-]+)(?:\/([a-zA-Z0-9_-]+))?\/?$/);
           var p = new URLSearchParams(window.location.search);
-          var rawEmp = p.get('empresa') || p.get('company') || p.get('e') || p.get('c') || p.get('slug') || '';
+          var isSuper = p.get('view') === 'superadmin' || p.get('superadmin') === 'true' || p.get('admin') === 'super' || window.location.hash.toLowerCase().indexOf('superadmin') >= 0;
+          var rawEmp = pathMatch ? pathMatch[1] : (p.get('empresa') || p.get('company') || p.get('e') || p.get('c') || p.get('slug') || '');
           var emp = rawEmp.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-          var rawView = (p.get('view') || p.get('role') || p.get('tipo') || '').trim().toLowerCase();
-          if (emp || rawView) {
+          var rawView = (pathMatch && pathMatch[2]) ? pathMatch[2] : (p.get('view') || p.get('role') || p.get('tipo') || '');
+          var v = rawView.trim().toLowerCase();
+          if (v === 'seller' || v === 'login') v = 'vendedor';
+          else if (v === 'dono' || v === 'owner' || v === 'admin') v = 'gerente';
+          else if (v !== 'vendedor' && v !== 'gerente' && v !== 'portal' && v !== 'client' && v !== 'superadmin') v = emp ? 'client' : '';
+
+          if (!isSuper && emp) {
+            var targetPath = '/app/' + emp + '/' + (v || 'client') + '/';
+            if (window.location.pathname !== targetPath) {
+              p.delete('empresa');
+              p.delete('company');
+              p.delete('e');
+              p.delete('c');
+              p.delete('slug');
+              p.delete('view');
+              p.delete('role');
+              p.delete('tipo');
+              var qs = p.toString() ? '?' + p.toString() : '';
+              window.history.replaceState({}, '', targetPath + qs + window.location.hash);
+            }
+          }
+
+          if (emp || v) {
             var mp = new URLSearchParams();
             if (emp) mp.set('empresa', emp);
-            if (rawView) mp.set('view', rawView);
+            if (v) mp.set('view', v);
             var el = document.getElementById('pwa-manifest-link');
             if (el) el.setAttribute('href', '/api/manifest?' + mp.toString());
           }

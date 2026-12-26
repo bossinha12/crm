@@ -1778,8 +1778,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
-                    const url = `${window.location.origin}/?empresa=${slug}&view=vendedor`;
+                    const slug = (liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''))).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                    const url = `${window.location.origin}/app/${slug}/vendedor/`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Vendedor copiado!\n\n${url}\n\nO vendedor só precisará digitar o nome dele e o sistema travará o acesso no aparelho dele.`);
                   }}
@@ -1792,8 +1792,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
-                    const url = `${window.location.origin}/?empresa=${slug}&view=gerente`;
+                    const slug = (liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''))).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                    const url = `${window.location.origin}/app/${slug}/gerente/`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Dono/Gerente copiado!\n\n${url}`);
                   }}
@@ -1806,8 +1806,8 @@ export default function MasterDashboard({ companyId, company, adminUser, onLogou
                 <button
                   type="button"
                   onClick={() => {
-                    const slug = liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''));
-                    const url = `${window.location.origin}/?empresa=${slug}&view=client`;
+                    const slug = (liveCompany?.slug || (companyId === 'atendepro_default' ? 'atendimento' : companyId.replace(/^company_/, ''))).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                    const url = `${window.location.origin}/app/${slug}/client/`;
                     navigator.clipboard.writeText(url);
                     alert(`✅ Link do Chat dos Clientes copiado!\n\n${url}`);
                   }}

@@ -3,16 +3,19 @@ import { Company } from '../types';
 /**
  * Dynamically updates the browser favicon, apple-touch-icon, page title,
  * and Web App Manifest URL to point to the real HTTPS /api/manifest endpoint
- * with a UNIQUE `id` and `start_url` per company (and view).
+ * with an isolated subpath `id`, `start_url`, and `scope` (`/app/<empresa>/<view>/`).
  *
- * This replaces the old blob: manifest URL that Android Chrome's WebAPK
- * generator ignored (falling back to "/" and causing one store to overwrite another).
+ * Android Chrome deduplicates installed WebAPKs by path scope — giving each
+ * store its own `/app/<slug>/<view>/` scope ensures installing Store B NEVER
+ * says "Esse app já está instalado" or overwrites Store A.
  */
 export function updateDynamicManifestAndIcons(company: Company | null, viewOverride?: string) {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
+  const pathMatch = window.location.pathname.match(/^\/app\/([a-zA-Z0-9_-]+)(?:\/([a-zA-Z0-9_-]+))?\/?$/);
   const params = new URLSearchParams(window.location.search);
   const rawUrlCompany =
+    (pathMatch && pathMatch[1]) ||
     params.get('empresa') ||
     params.get('company') ||
     params.get('e') ||
@@ -26,7 +29,17 @@ export function updateDynamicManifestAndIcons(company: Company | null, viewOverr
     (company?.id && company.id !== 'atendepro_default' ? company.id.replace(/^company_/, '') : '');
   const normalizedSlug = slugSource.toLowerCase().replace(/[^a-z0-9_-]/g, '');
 
-  const rawView = (viewOverride || params.get('view') || params.get('role') || params.get('tipo') || '').trim().toLowerCase();
+  const rawView = (
+    viewOverride ||
+    (pathMatch && pathMatch[2]) ||
+    params.get('view') ||
+    params.get('role') ||
+    params.get('tipo') ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
   const normalizedView =
     rawView === 'vendedor' || rawView === 'seller' || rawView === 'login'
       ? 'vendedor'
@@ -42,7 +55,11 @@ export function updateDynamicManifestAndIcons(company: Company | null, viewOverr
       ? 'client'
       : '';
 
-  const companyName = company?.name?.trim() || (normalizedSlug ? normalizedSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()) : 'AtendePro');
+  const companyName =
+    company?.name?.trim() ||
+    (normalizedSlug
+      ? normalizedSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
+      : 'AtendePro');
   const rawLogo = company?.logoUrl?.trim() || '';
   const primaryColor = company?.primaryColor || '#4f46e5';
 
@@ -90,7 +107,25 @@ export function updateDynamicManifestAndIcons(company: Company | null, viewOverr
     themeColorMeta.content = primaryColor;
   }
 
-  // 6. Point <link rel="manifest"> to a real HTTPS same-origin URL unique to this company & view
+  // 6. Keep browser URL aligned to /app/<empresa>/<view>/ so it matches manifest scope
+  if (normalizedSlug && normalizedView && normalizedView !== 'superadmin' && rawView !== 'master_login') {
+    const targetPath = `/app/${normalizedSlug}/${normalizedView}/`;
+    if (window.location.pathname !== targetPath) {
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete('empresa');
+      nextParams.delete('company');
+      nextParams.delete('e');
+      nextParams.delete('c');
+      nextParams.delete('slug');
+      nextParams.delete('view');
+      nextParams.delete('role');
+      nextParams.delete('tipo');
+      const qs = nextParams.toString() ? `?${nextParams.toString()}` : '';
+      window.history.replaceState({}, '', `${targetPath}${qs}${window.location.hash}`);
+    }
+  }
+
+  // 7. Point <link rel="manifest"> to a real HTTPS same-origin URL unique to this company & view
   try {
     const manifestParams = new URLSearchParams();
     if (normalizedSlug) manifestParams.set('empresa', normalizedSlug);

@@ -1254,8 +1254,10 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
   };
 
   const handleCopyLink = () => {
-    const companyParam = companyId !== 'atendepro_default' ? `&company=${companyId}` : '';
-    const clientLink = `${window.location.origin}${window.location.pathname}?view=client${companyParam}`;
+    const slug = (company?.slug || (companyId === 'atendepro_default' ? '' : companyId.replace(/^company_/, ''))).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const clientLink = slug
+      ? `${window.location.origin}/app/${slug}/client/`
+      : `${window.location.origin}/?view=client`;
     navigator.clipboard.writeText(clientLink);
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2000);
@@ -1798,8 +1800,10 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
                     const digits = (currentChat?.clientPhone || '').replace(/\D/g, '');
                     if (!currentChat || digits.length < 8) return null;
                     const waPhone = digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
-                    const companyParam = companyId !== 'atendepro_default' ? `&empresa=${encodeURIComponent(company?.slug || companyId)}` : '';
-                    const directChatUrl = `${window.location.origin}${window.location.pathname}?view=client${companyParam}&chat=${encodeURIComponent(currentChat.id)}`;
+                    const slug = (company?.slug || (companyId === 'atendepro_default' ? '' : companyId.replace(/^company_/, ''))).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                    const directChatUrl = slug
+                      ? `${window.location.origin}/app/${slug}/client/?chat=${encodeURIComponent(currentChat.id)}`
+                      : `${window.location.origin}/?view=client&chat=${encodeURIComponent(currentChat.id)}`;
                     const hasUnlocked = selectedChatMessages.some(m => m.downloadUnlocked);
                     const hasMedia = selectedChatMessages.some(m => m.audioUrl || m.videoUrl);
                     const studioLabel = company?.name || 'nossa equipe';
