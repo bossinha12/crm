@@ -1,30 +1,72 @@
 import { Company } from '../types';
 
-let currentManifestBlobUrl: string | null = null;
-
 /**
  * Dynamically updates the browser favicon, apple-touch-icon, page title,
- * and Web App Manifest (PWA) to strictly match the CURRENT company being accessed.
- * When the user clicks "Instalar Aplicativo" on Chrome (Android/PC/iOS),
- * it will display the exact name and logo of the owner's company!
+ * and Web App Manifest URL to point to the real HTTPS /api/manifest endpoint
+ * with a UNIQUE `id` and `start_url` per company (and view).
+ *
+ * This replaces the old blob: manifest URL that Android Chrome's WebAPK
+ * generator ignored (falling back to "/" and causing one store to overwrite another).
  */
-export function updateDynamicManifestAndIcons(company: Company | null) {
-  if (typeof document === 'undefined') return;
+export function updateDynamicManifestAndIcons(company: Company | null, viewOverride?: string) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-  const companyName = company?.name?.trim() || 'AtendePro';
+  const params = new URLSearchParams(window.location.search);
+  const rawUrlCompany =
+    params.get('empresa') ||
+    params.get('company') ||
+    params.get('e') ||
+    params.get('c') ||
+    params.get('slug') ||
+    '';
+
+  const slugSource =
+    rawUrlCompany.trim() ||
+    company?.slug?.trim() ||
+    (company?.id && company.id !== 'atendepro_default' ? company.id.replace(/^company_/, '') : '');
+  const normalizedSlug = slugSource.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+
+  const rawView = (viewOverride || params.get('view') || params.get('role') || params.get('tipo') || '').trim().toLowerCase();
+  const normalizedView =
+    rawView === 'vendedor' || rawView === 'seller' || rawView === 'login'
+      ? 'vendedor'
+      : rawView === 'gerente' || rawView === 'dono' || rawView === 'owner' || rawView === 'admin'
+      ? 'gerente'
+      : rawView === 'portal'
+      ? 'portal'
+      : rawView === 'superadmin'
+      ? 'superadmin'
+      : rawView === 'client'
+      ? 'client'
+      : normalizedSlug
+      ? 'client'
+      : '';
+
+  const companyName = company?.name?.trim() || (normalizedSlug ? normalizedSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()) : 'AtendePro');
   const rawLogo = company?.logoUrl?.trim() || '';
   const primaryColor = company?.primaryColor || '#4f46e5';
 
   // Fallback SVG icon with company initial if company has no custom logo
   const initial = companyName.charAt(0).toUpperCase() || 'A';
   const defaultSvgDataUrl = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="40" fill="%234f46e5"/><text x="50%25" y="58%25" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-size="96" fill="%23ffffff">${initial}</text></svg>`;
-
-  const activeIconUrl = rawLogo && !rawLogo.includes('8CdttXNK') ? rawLogo : defaultSvgDataUrl;
+  const isValidRemoteLogo =
+    (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) &&
+    !rawLogo.includes('8CdttXNK');
+  const activeIconUrl = isValidRemoteLogo ? rawLogo : defaultSvgDataUrl;
 
   // 1. Update Document Title
   document.title = `${companyName} • Atendimento & Vendas`;
 
-  // 2. Update Favicon (<link rel="icon">)
+  // 2. Update Apple Web App Title (iOS Safari Home Screen name)
+  let appleTitle = document.querySelector("meta[name='apple-mobile-web-app-title']") as HTMLMetaElement;
+  if (!appleTitle) {
+    appleTitle = document.createElement('meta');
+    appleTitle.name = 'apple-mobile-web-app-title';
+    document.head.appendChild(appleTitle);
+  }
+  appleTitle.content = companyName.length > 16 ? companyName.slice(0, 16) : companyName;
+
+  // 3. Update Favicon (<link rel="icon">)
   let favicon = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
   if (!favicon) {
     favicon = document.createElement('link');
@@ -33,7 +75,7 @@ export function updateDynamicManifestAndIcons(company: Company | null) {
   }
   favicon.href = activeIconUrl;
 
-  // 3. Update Apple Touch Icon (<link rel="apple-touch-icon">)
+  // 4. Update Apple Touch Icon (<link rel="apple-touch-icon">)
   let appleTouch = document.querySelector("link[rel='apple-touch-icon']") as HTMLLinkElement;
   if (!appleTouch) {
     appleTouch = document.createElement('link');
@@ -42,46 +84,24 @@ export function updateDynamicManifestAndIcons(company: Company | null) {
   }
   appleTouch.href = activeIconUrl;
 
-  // 4. Update Meta Theme Color
+  // 5. Update Meta Theme Color
   let themeColorMeta = document.querySelector("meta[name='theme-color']") as HTMLMetaElement;
   if (themeColorMeta) {
     themeColorMeta.content = primaryColor;
   }
 
-  // 5. Generate and inject Dynamic Web App Manifest Blob
+  // 6. Point <link rel="manifest"> to a real HTTPS same-origin URL unique to this company & view
   try {
-    const manifestJson = {
-      short_name: companyName.length > 12 ? companyName.slice(0, 12) : companyName,
-      name: `${companyName} - Atendimento & Vendas`,
-      start_url: window.location.href,
-      display: 'standalone',
-      background_color: '#0f172a',
-      theme_color: primaryColor,
-      orientation: 'portrait',
-      icons: [
-        {
-          src: activeIconUrl,
-          sizes: '192x192',
-          type: activeIconUrl.startsWith('data:image/svg') ? 'image/svg+xml' : 'image/png',
-          purpose: 'any maskable'
-        },
-        {
-          src: activeIconUrl,
-          sizes: '512x512',
-          type: activeIconUrl.startsWith('data:image/svg') ? 'image/svg+xml' : 'image/png',
-          purpose: 'any maskable'
-        }
-      ]
-    };
+    const manifestParams = new URLSearchParams();
+    if (normalizedSlug) manifestParams.set('empresa', normalizedSlug);
+    if (normalizedView) manifestParams.set('view', normalizedView);
+    if (company?.name?.trim()) manifestParams.set('name', company.name.trim());
+    if (/^#[0-9a-fA-F]{6}$/.test(primaryColor)) manifestParams.set('color', primaryColor);
+    if (isValidRemoteLogo) manifestParams.set('logo', rawLogo);
 
-    // Clean up previous blob URL
-    if (currentManifestBlobUrl) {
-      URL.revokeObjectURL(currentManifestBlobUrl);
-      currentManifestBlobUrl = null;
-    }
-
-    const blob = new Blob([JSON.stringify(manifestJson, null, 2)], { type: 'application/manifest+json' });
-    currentManifestBlobUrl = URL.createObjectURL(blob);
+    const manifestUrl = manifestParams.toString()
+      ? `/api/manifest?${manifestParams.toString()}`
+      : '/manifest.json';
 
     let manifestLink = document.querySelector("link[rel='manifest']") as HTMLLinkElement;
     if (!manifestLink) {
@@ -89,8 +109,10 @@ export function updateDynamicManifestAndIcons(company: Company | null) {
       manifestLink.rel = 'manifest';
       document.head.appendChild(manifestLink);
     }
-    manifestLink.href = currentManifestBlobUrl;
+    if (manifestLink.getAttribute('href') !== manifestUrl) {
+      manifestLink.setAttribute('href', manifestUrl);
+    }
   } catch (err) {
-    console.warn("Aviso ao gerar PWA Manifest dinâmico:", err);
+    console.warn("Aviso ao atualizar PWA Manifest dinâmico:", err);
   }
 }

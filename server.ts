@@ -76,6 +76,96 @@ async function initBossaDatabase() {
 initBossaDatabase();
 
 // ==========================================
+// DYNAMIC PER-COMPANY PWA MANIFEST ROUTE
+// ==========================================
+app.get('/api/manifest', (req, res) => {
+  const rawEmpresa = req.query.empresa || req.query.company || req.query.e || req.query.c || req.query.slug || '';
+  const empresa = String(rawEmpresa).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64);
+
+  const rawView = String(req.query.view || req.query.role || req.query.tipo || '').trim().toLowerCase();
+  const view =
+    rawView === 'vendedor' || rawView === 'seller' || rawView === 'login'
+      ? 'vendedor'
+      : rawView === 'gerente' || rawView === 'dono' || rawView === 'owner' || rawView === 'admin'
+      ? 'gerente'
+      : rawView === 'portal'
+      ? 'portal'
+      : rawView === 'superadmin'
+      ? 'superadmin'
+      : rawView === 'client'
+      ? 'client'
+      : empresa
+      ? 'client'
+      : '';
+
+  const fallbackName = empresa
+    ? empresa.replace(/[-_]+/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()).trim()
+    : 'AtendePro';
+  const rawName = String(req.query.name || '').trim().slice(0, 60);
+  const companyName = rawName || fallbackName;
+  const shortName = companyName.length > 12 ? companyName.slice(0, 12).trim() : companyName;
+
+  const rawColor = String(req.query.color || '').trim();
+  const themeColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#4f46e5';
+
+  const rawLogo = String(req.query.logo || '').trim();
+  const isValidLogo =
+    (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) &&
+    !rawLogo.includes('8CdttXNK');
+  const iconSrc = isValidLogo ? rawLogo : '/icon.svg';
+  const lowerLogo = rawLogo.toLowerCase();
+  const iconType = !isValidLogo || lowerLogo.endsWith('.svg') || lowerLogo.includes('.svg?')
+    ? 'image/svg+xml'
+    : lowerLogo.endsWith('.jpg') || lowerLogo.endsWith('.jpeg') || lowerLogo.includes('.jpg?')
+    ? 'image/jpeg'
+    : lowerLogo.endsWith('.webp') || lowerLogo.includes('.webp?')
+    ? 'image/webp'
+    : 'image/png';
+
+  const startParams = new URLSearchParams();
+  if (empresa) startParams.set('empresa', empresa);
+  if (view) startParams.set('view', view);
+  const startUrl = startParams.toString() ? `/?${startParams.toString()}` : '/';
+
+  const viewLabel =
+    view === 'vendedor'
+      ? 'Atendente'
+      : view === 'gerente'
+      ? 'Gerência'
+      : view === 'superadmin'
+      ? 'Super Admin'
+      : 'Atendimento';
+
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.status(200).json({
+    id: startUrl,
+    short_name: shortName,
+    name: `${companyName} - ${viewLabel}`,
+    start_url: startUrl,
+    scope: '/',
+    display: 'standalone',
+    background_color: '#0f172a',
+    theme_color: themeColor,
+    orientation: 'portrait',
+    icons: [
+      {
+        src: iconSrc,
+        sizes: '192x192',
+        type: iconType,
+        purpose: 'any'
+      },
+      {
+        src: iconSrc,
+        sizes: '512x512',
+        type: iconType,
+        purpose: 'any'
+      }
+    ]
+  });
+});
+
+// ==========================================
 // API ROUTES PARA A PRODUTORA BOSSA (TURSO)
 // ==========================================
 

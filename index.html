@@ -7,8 +7,25 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="/manifest.json" />
+    <link rel="manifest" href="/manifest.json" id="pwa-manifest-link" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var p = new URLSearchParams(window.location.search);
+          var rawEmp = p.get('empresa') || p.get('company') || p.get('e') || p.get('c') || p.get('slug') || '';
+          var emp = rawEmp.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+          var rawView = (p.get('view') || p.get('role') || p.get('tipo') || '').trim().toLowerCase();
+          if (emp || rawView) {
+            var mp = new URLSearchParams();
+            if (emp) mp.set('empresa', emp);
+            if (rawView) mp.set('view', rawView);
+            var el = document.getElementById('pwa-manifest-link');
+            if (el) el.setAttribute('href', '/api/manifest?' + mp.toString());
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>Painel de Licenças & Atendimento Online</title>
   </head>
   <body>

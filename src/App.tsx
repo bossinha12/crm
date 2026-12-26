@@ -407,14 +407,15 @@ export default function App() {
     };
   }, [allCompaniesList]);
 
-  // Dynamically update document title, favicon, and PWA Web Manifest based on active company
+  // Dynamically update document title, favicon, and PWA Web Manifest based on active company and view
   useEffect(() => {
     if (isSuperAdminView) {
       document.title = 'Painel de Licenças | Gestão de Empresas';
+      updateDynamicManifestAndIcons(null, 'superadmin');
     } else {
-      updateDynamicManifestAndIcons(company);
+      updateDynamicManifestAndIcons(company, currentView);
     }
-  }, [isSuperAdminView, company]);
+  }, [isSuperAdminView, company, currentView]);
 
   // Initialize Firebase Auth & Real-Time Companies Collection Listener
   useEffect(() => {
