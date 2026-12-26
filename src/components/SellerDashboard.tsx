@@ -116,12 +116,29 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
     return 'default';
   });
 
-  const [audioReady, setAudioReady] = useState<boolean>(() => crmAlarm.isAudioReady());
+  const [mobileSoundActivated, setMobileSoundActivated] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('atendepro_mobile_sound_activated') === 'true';
+    } catch (e) {
+      return false;
+    }
+  });
+
+  const markMobileSoundActivated = () => {
+    setMobileSoundActivated(true);
+    try {
+      localStorage.setItem('atendepro_mobile_sound_activated', 'true');
+    } catch (e) {}
+  };
 
   useEffect(() => {
-    setAudioReady(crmAlarm.isAudioReady());
+    if (crmAlarm.isAudioReady()) {
+      markMobileSoundActivated();
+    }
     return crmAlarm.subscribeUnlock((ready) => {
-      setAudioReady(ready);
+      if (ready) {
+        markMobileSoundActivated();
+      }
     });
   }, []);
 
@@ -134,6 +151,7 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
         crmAlarm.unlock();
         crmAlarm.playTestBeep();
         crmAlarm.requestScreenWakeLock().catch(() => {});
+        markMobileSoundActivated();
         sendPwaPushNotification(`🔔 Alertas Ativados • ${company?.name || 'CRM'}`, {
           body: 'Seu celular vai vibrar e tocar insistentemente quando chegar novo cliente.',
           tag: 'atendepro-seller-notif-ready',
@@ -166,6 +184,7 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
       crmAlarm.unlock();
       crmAlarm.playTestBeep();
       crmAlarm.requestScreenWakeLock().catch(() => {});
+      markMobileSoundActivated();
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission().then((perm) => setNotifPermission(perm)).catch(() => {});
       }
@@ -1442,15 +1461,15 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
         </div>
       </div>
 
-      {/* One-Tap Mobile Audio Unlock Prompt (only shown on mobile while sound channel is still locked) */}
-      {crmAlarm.isMobile() && !soundMuted && !audioReady && (
+      {/* One-Tap Mobile Audio Unlock Prompt (shown only until activated once on this device) */}
+      {crmAlarm.isMobile() && !soundMuted && !mobileSoundActivated && (
         <button
           type="button"
           onClick={() => {
             crmAlarm.unlock();
             crmAlarm.playTestBeep();
             crmAlarm.requestScreenWakeLock().catch(() => {});
-            setAudioReady(true);
+            markMobileSoundActivated();
             if (claimableChats.length > 0) {
               crmAlarm.start();
             }
@@ -1464,7 +1483,7 @@ export default function SellerDashboard({ companyId, company, sellerUser, onLogo
             <div>
               <p className="text-sm font-black leading-tight">Toque para ativar o som no celular</p>
               <p className="text-[11px] font-semibold text-slate-900/80 mt-0.5">
-                Necessário 1 toque após abrir o app para a campainha tocar em loop quando chamarem.
+                Ative apenas uma vez neste aparelho — ficará salvo automaticamente.
               </p>
             </div>
           </div>
